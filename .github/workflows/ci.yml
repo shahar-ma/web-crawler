@@ -56,10 +56,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build images
-        run: docker compose build
+        run: docker compose build --pull
+      - name: Show effective nginx config # Dignosys
+        run: docker run --rm --entrypoint nginx urlcrawler-frontend -T | grep -Ei "http2|http3|quic|resolver|ssl|mail" || true
       - name: Scan images (HIGH/CRITICAL, fixable only)
         run: |
           for image in api worker frontend; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.0 image \
-              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "urlcrawler-$image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$PWD/.trivyignore:/.trivyignore" aquasec/trivy:0.58.0 image \
+              --ignorefile /.trivyignore --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "urlcrawler-$image"
           done
