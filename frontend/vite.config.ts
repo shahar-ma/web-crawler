@@ -8,6 +8,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:5080',
       '/health': 'http://localhost:5080',
+      '/swagger': 'http://localhost:5080',
     },
   },
 })

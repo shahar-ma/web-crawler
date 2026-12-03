@@ -4,16 +4,30 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using System.Text;
+using UrlCrawler.Infrastructure.Telemetry;
 
 namespace UrlCrawler.Infrastructure;
 
+/// <summary>
+/// Publishes pending outbox rows to RabbitMQ with publisher confirms. Delivery is at-least-once:
+/// a crash between the broker confirm and the database save republishes the rows, which is safe
+/// because the worker claims jobs idempotently. Run a single dispatcher instance per database.
+/// </summary>
 public sealed class OutboxDispatcher(
     IServiceScopeFactory scopeFactory,
     IRabbitConnectionProvider connectionProvider,
+    TimeProvider timeProvider,
     ILogger<OutboxDispatcher> logger) : BackgroundService
 {
     public const string QueueName = "crawl-jobs";
     public const string EventType = "crawl.requested.v1";
+
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PublishedRetention = TimeSpan.FromDays(7);
+    private static readonly TimeSpan PurgeInterval = TimeSpan.FromHours(1);
+
+    private DateTimeOffset _lastPurge = DateTimeOffset.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -21,15 +35,14 @@ public sealed class OutboxDispatcher(
         {
             try
             {
-                using var connection = connectionProvider.CreateConnection("urlcrawler-outbox");
-                using var channel = connection.CreateModel();
-                channel.QueueDeclare(QueueName, durable: true, exclusive: false, autoDelete: false);
-                channel.ConfirmSelect();
+                await using var connection = await connectionProvider.CreateConnection("urlcrawler-outbox", stoppingToken);
+                await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(true, true),cancellationToken: stoppingToken);
+                await channel.QueueDeclareAsync(QueueName, durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
 
                 while (!stoppingToken.IsCancellationRequested)
                 {
                     await DispatchBatchAsync(channel, stoppingToken);
-                    await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                    await Task.Delay(PollInterval, timeProvider, stoppingToken);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -39,12 +52,12 @@ public sealed class OutboxDispatcher(
             catch (Exception exception)
             {
                 logger.LogError(exception, "Outbox dispatcher failed; reconnecting shortly");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                await Task.Delay(ReconnectDelay, timeProvider, stoppingToken);
             }
         }
     }
 
-    private async Task DispatchBatchAsync(IModel channel, CancellationToken cancellationToken)
+    private async Task DispatchBatchAsync(IChannel channel, CancellationToken cancellationToken)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CrawlerDbContext>();
@@ -56,19 +69,39 @@ public sealed class OutboxDispatcher(
 
         foreach (var message in messages)
         {
-            var properties = channel.CreateBasicProperties();
-            properties.Persistent = true;
-            properties.Type = message.Type;
-            properties.MessageId = message.Id.ToString();
-            channel.BasicPublish(string.Empty, QueueName, mandatory: false, properties,
-                Encoding.UTF8.GetBytes(message.Payload));
-            message.PublishedAt = DateTimeOffset.UtcNow;
+            var properties = new BasicProperties
+            {
+                Persistent = true,
+                ContentType = message.Type,
+                MessageId = message.Id.ToString()
+            };
+            await channel.BasicPublishAsync(string.Empty, QueueName, mandatory: false, properties,
+                body: Encoding.UTF8.GetBytes(message.Payload),cancellationToken: cancellationToken);
+            message.PublishedAt = timeProvider.GetUtcNow();
         }
 
         if (messages.Count > 0)
         {
-            channel.WaitForConfirmsOrDie(TimeSpan.FromSeconds(10));
             await db.SaveChangesAsync(cancellationToken);
+            CrawlerTelemetry.OutboxPublished.Add(messages.Count);
         }
+
+        await PurgePublishedAsync(db, cancellationToken);
+    }
+
+    /// <summary>Deletes long-published rows so the outbox table does not grow without bound.</summary>
+    private async Task PurgePublishedAsync(CrawlerDbContext db, CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        if (!db.Database.IsRelational() || now - _lastPurge < PurgeInterval)
+            return;
+
+        _lastPurge = now;
+        var cutoff = now - PublishedRetention;
+        var removed = await db.Outbox
+            .Where(message => message.PublishedAt != null && message.PublishedAt < cutoff)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (removed > 0 && logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation("Purged {Count} published outbox rows older than {Retention}", removed, PublishedRetention);
     }
 }

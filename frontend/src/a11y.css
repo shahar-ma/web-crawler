@@ -1,0 +1,36 @@
+/* Accessibility overrides layered on top of App.css (imported after it in App.tsx). */
+
+:focus-visible {
+  outline: 2px solid #0f6f62;
+  outline-offset: 2px;
+}
+.sidebar :focus-visible { outline-color: #9ee3d0; }
+
+/* Text floor: nothing below 11px. */
+.stat-note, .label-hint, .job-main small, .status-badge, .page-title-wrap small, .page-error,
+.link-details a span, .page-list-header, .job-overview div span, .page-footer, .brand small,
+.side-label, .panel-kicker, .eyebrow, .sidebar-foot span, .depth-option small, .links-button,
+.depth-cell, .ratio-cell, .quiet-button, .crawl-note, .system-card small, .live-indicator,
+.recent-count, .stat-label, .panel-description, .input-wrap input, .job-main strong,
+.page-title-wrap strong, .link-details > span, .link-details a strong, .empty-state p,
+.empty-pages p, .failure-note, .job-overview strong, .breadcrumbs, .docs-link {
+  font-size: 11px;
+}
+.page-footer > span:last-child { font-size: 11px; }
+
+/* Contrast: lift the lightest greys to at least 4.5:1 on white. */
+.stat-note, .label-hint, .job-main small, .page-title-wrap small, .recent-count, .empty-state p,
+.empty-pages p, .page-footer, .page-footer i, .depth-option small, .crawl-note, .panel-description,
+.live-indicator, .stat-label, .breadcrumbs, .job-overview div span, .page-list-header {
+  color: #56666d;
+}
+.input-wrap input::placeholder { color: #6b7b82; }
+.page-error { color: #9a3f30; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

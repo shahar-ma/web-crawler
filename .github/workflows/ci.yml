@@ -11,18 +11,21 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    env:
+      # Enables the Testcontainers-backed SQL Server and RabbitMQ tests (Docker is available on the runner).
+      RUN_DOCKER_TESTS: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
+          dotnet-version: 10.0.x
       - name: Restore
         run: dotnet restore backend/UrlCrawler.sln
 
-      - run: dotnet build backend/UrlCrawler.sln --configuration Release
+      - run: dotnet build backend/UrlCrawler.sln --configuration Release --no-restore
       - run: dotnet test backend/UrlCrawler.sln --configuration Release --no-build
+      - name: Vulnerable NuGet packages
+        run: dotnet list backend/UrlCrawler.sln package --vulnerable --include-transitive
 
   frontend:
     runs-on: ubuntu-latest
@@ -39,3 +42,24 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - run: npm audit --audit-level=high
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    env:
+      COMPOSE_PROJECT_NAME: urlcrawler
+      # Dummy values: the images are only built and scanned here, never started.
+      MSSQL_SA_PASSWORD: Build_Only_1
+      CRAWLER_DB_PASSWORD: Build_Only_1
+      RABBITMQ_PASSWORD: build-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build images
+        run: docker compose build
+      - name: Scan images (HIGH/CRITICAL, fixable only)
+        run: |
+          for image in api worker frontend; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.0 image \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "urlcrawler-$image"
+          done
