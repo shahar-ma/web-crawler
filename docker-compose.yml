@@ -33,7 +33,7 @@ services:
       - /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -v APP_PASSWORD="$$CRAWLER_DB_PASSWORD" -i /init.sql
 
   rabbitmq:
-    image: rabbitmq:3.13-management-alpine
+    image: rabbitmq:4.0-management
     environment:
       RABBITMQ_DEFAULT_USER: crawler
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?required}"

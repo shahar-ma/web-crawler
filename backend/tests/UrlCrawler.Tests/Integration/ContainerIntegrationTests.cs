@@ -187,12 +187,18 @@ public sealed class RabbitMqIntegrationTests(RabbitMqFixture rabbit) : IClassFix
         var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
         using var dispatcher = new OutboxDispatcher(scopeFactory, connections, TimeProvider.System, NullLogger<OutboxDispatcher>.Instance);
         using var worker = new Worker.Worker(connections, scopeFactory, TimeProvider.System, NullLogger<Worker.Worker>.Instance);
-        await dispatcher.StartAsync(CancellationToken.None);
-        await worker.StartAsync(CancellationToken.None);
-
-        var message = await received.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
-        await dispatcher.StopAsync(CancellationToken.None);
-        await worker.StopAsync(CancellationToken.None);
+        CrawlRequested message;
+        try
+        {
+            await dispatcher.StartAsync(CancellationToken.None);
+            await worker.StartAsync(CancellationToken.None);
+            message = await received.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+            await worker.StopAsync(CancellationToken.None);
+        }
 
         Assert.Equal(jobId, message.JobId);
         Assert.Equal("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", message.TraceParent);

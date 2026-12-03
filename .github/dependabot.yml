@@ -21,6 +21,10 @@ updates:
     directory: /backend/src/UrlCrawler.Api
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /backend/src/UrlCrawler.Worker
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
