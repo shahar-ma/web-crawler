@@ -57,11 +57,6 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build images
         run: docker compose build --pull
-      - name: Show effective nginx config
-        run: |
-          docker run --rm --add-host api:127.0.0.1 --entrypoint nginx urlcrawler-frontend -T \
-             | 
-          grep -Ei "http2|http3|quic|resolver|ssl|mail" || true
       - name: Scan images (HIGH/CRITICAL, fixable only)
         run: |
           for image in api worker frontend; do
