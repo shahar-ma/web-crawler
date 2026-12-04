@@ -1,0 +1,9 @@
+﻿# nginx 1.30.7 fixes; vulnerable features (mail, HTTP/2, HTTP/3, TLS, resolver)
+# are not enabled in the shipped config (verified with nginx -T on 2026-12-03).
+# Remove once the base image ships nginx >= 1.30.7.
+CVE-2026-113425
+CVE-2026-121810
+CVE-2026-123007
+CVE-2026-123633
+CVE-2026-118899
+CVE-2026-123634
