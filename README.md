@@ -56,14 +56,14 @@ The backend targets .NET 10. CI installs .NET 10 SDK: the test projects use xUni
 dotnet build .\backend\UrlCrawler.sln --configuration Release
 dotnet test .\backend\UrlCrawler.sln --configuration Release --no-build
 $env:RUN_DOCKER_TESTS = "1"   # also run the SQL Server / RabbitMQ container tests (needs Docker)
-dotnet test .\backend\tests\UrlCrawler.Tests\UrlCrawler.Tests.csproj --collect:"XPlat Code Coverage"
+dotnet test .\backend\tests\UrlCrawler.Tests\UrlCrawler.Tests.csproj --configuration Release --coverage --coverage-output-format cobertura --results-directory .\backend\tests\UrlCrawler.Tests\TestResults
 Set-Location .\frontend
 npm.cmd ci
 npm.cmd run lint
 npm.cmd run build
 ```
 
-The coverage command writes a Coverlet Cobertura report under `backend/tests/UrlCrawler.Tests/TestResults`; read the numbers from that report rather than from documentation, which would go stale. The build does not enforce a coverage threshold.
+The coverage command writes a Cobertura report under `backend/tests/UrlCrawler.Tests/TestResults`; read the numbers from that report rather than from documentation, which would go stale. The build does not enforce a coverage threshold.
 
 The frontend has lint and production-build checks but no unit-test runner yet. For frontend hot reload, start the API and worker in separate terminals, then run `npm.cmd run dev` from `frontend`; Vite proxies `/api`, `/health` and `/swagger` to `http://localhost:5080`.
 
