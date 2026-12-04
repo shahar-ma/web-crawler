@@ -5,8 +5,11 @@ RUN npm ci
 COPY frontend/ .
 RUN npm run build
 
-FROM nginx:1.27-alpine
-USER nginx
+# The unprivileged image runs as a non-root user and listens on 8080 (it can write its own pid/cache paths).
+FROM nginxinc/nginx-unprivileged:stable-alpine
+USER root
+RUN apk upgrade --no-cache
+USER 101
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080
