@@ -1,21 +1,20 @@
 # UrlCrawler.Tests
 
-This xUnit project tests URLScout's .NET 8 API, domain, persistence infrastructure, outbox dispatcher, and crawl worker. API tests host the real endpoints with an EF InMemory database; infrastructure mapping tests use SQLite; worker and outbox tests use mocked HTTP/RabbitMQ boundaries. No SQL Server or RabbitMQ service is required for the unit test suite.
+This xUnit v3 project tests URLScout's .NET 8 API, domain, persistence infrastructure, outbox dispatcher, and crawl worker.
+
+| Kind | Examples | Needs |
+|---|---|---|
+| Unit | URL/IP policy, robots rules, HTML parsing, fetcher behaviour, domain rules | nothing |
+| Component | API endpoints (EF InMemory + fake broker), processor and mappings (SQLite), dispatcher/worker (mocked RabbitMQ, `FakeTimeProvider`) | nothing |
+| Architecture | `ArchitectureTests` (NetArchTest) keep dependencies pointing inwards | nothing |
+| Container-backed | `Integration/ContainerIntegrationTests.cs`: real SQL Server (unique index, atomic job claim, cancel race) and RabbitMQ (outbox → broker → worker) via Testcontainers | Docker, `RUN_DOCKER_TESTS=1` |
 
 From the backend directory, run:
 
 ```powershell
 dotnet test .\tests\UrlCrawler.Tests\UrlCrawler.Tests.csproj
+$env:RUN_DOCKER_TESTS = "1"
 dotnet test .\tests\UrlCrawler.Tests\UrlCrawler.Tests.csproj --collect:"XPlat Code Coverage"
 ```
 
-Coverlet writes a Cobertura report under `TestResults`. Latest full-suite snapshot measured 2026-11-09 (76 passing tests): overall line/branch coverage is **94.8% / 95.1%**.
-
-| Production project | Line | Branch |
-|---|---:|---:|
-| `UrlCrawler.Api` | 94.0% | 96.7% |
-| `UrlCrawler.Domain` | 99.0% | 94.4% |
-| `UrlCrawler.Infrastructure` | 96.6% | 91.7% |
-| `UrlCrawler.Worker` | 93.1% | 96.1% |
-
-`CrawlProcessor.cs` has **100% line and branch coverage**, including job claim/resume, queue expansion, page saving, completion, cancellation reset, and failure updates. SQLite tests run these `ExecuteUpdateAsync` paths with a SQLite-specific timestamp conversion. Remaining opportunities include API database-initialization retries/health-check exceptions, infrastructure outbox reconnect/error paths, and worker-host startup/shutdown. Coverage percentages are informational; there is no enforced 100% threshold yet.
+Without `RUN_DOCKER_TESTS=1` the container tests are reported as skipped. Coverlet writes a Cobertura report under `TestResults`; use it as the source of truth for coverage. Time-dependent code (retry delays, backoff, polling) takes a `TimeProvider`, so tests advance a `FakeTimeProvider` instead of sleeping. Shared helpers (stub HTTP handlers, stub resolver) are in `TestSupport.cs`.

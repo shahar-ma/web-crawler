@@ -1,9 +1,12 @@
 # UrlCrawler.Infrastructure
 
-Shared persistence and messaging infrastructure for URLScout. `CrawlerDbContext` maps jobs, pages, links, and outbox events to EF Core/SQL Server, including cascade relationships and query indexes. The API writes a job and outbox record together; the hosted dispatcher publishes durable RabbitMQ events and marks them published only after broker confirmation. RabbitMQ access is exposed through `IRabbitConnectionProvider` for testability.
+Shared persistence, messaging and telemetry for UrlCrawler.
 
-## Tests and coverage
+- `CrawlerDbContext` maps jobs, pages, links, and outbox events to EF Core/SQL Server, including cascades, query indexes, a concurrency token on `CrawlJob.Status`, and a `char(64)` ASCII page key.
+- `DatabaseInitializer` migrates (when migrations exist) or creates the schema, with a retry helper used at API start-up.
+- `OutboxDispatcher` publishes durable RabbitMQ events and marks them published only after broker confirmation (at-least-once; run one dispatcher per database). Published rows are purged after seven days. Delays use `TimeProvider` so tests can control time.
+- RabbitMQ access is exposed through `IRabbitConnectionProvider` for testability; name resolution through `IHostResolver` (`SystemHostResolver`).
+- `Telemetry/` holds the shared `ActivitySource`/`Meter` (`urlcrawler.*` metrics) and `AddCrawlerTelemetry`, which exports over OTLP only when `Otlp:Endpoint` is configured.
+- `CrawlerDbContextFactory` supports `dotnet ef`; see the backend README for creating the initial migration.
 
-SQLite tests verify relational mappings and cascades; dispatcher tests use mocked RabbitMQ with EF InMemory. Run from the backend directory with `dotnet test .\tests\UrlCrawler.Tests\UrlCrawler.Tests.csproj --collect:"XPlat Code Coverage"`. The latest full-suite run on 2026-11-09 passed all 76 tests; measured line/branch coverage was **96.6% / 91.7%** for `UrlCrawler.Infrastructure` (API 94.0% / 96.7%, Domain 99.0% / 94.4%, Worker 93.1% / 96.1%; overall 94.8% / 95.1%).
-
-Remaining dispatcher gaps are cancellation during the retry delay and recovery/error paths following publish or broker confirmation failures. Add controlled connection/channel failure tests to verify pending events remain unpublished for retry. See the backend README for coverage report location and Worker guidance.
+Tests: SQLite verifies relational mappings and the concurrency token, dispatcher tests use mocked RabbitMQ with EF InMemory and a fake clock, and Docker-backed tests (`RUN_DOCKER_TESTS=1`) exercise real SQL Server and RabbitMQ. See `tests/UrlCrawler.Tests/README.md`.

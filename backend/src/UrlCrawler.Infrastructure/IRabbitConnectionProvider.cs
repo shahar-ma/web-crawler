@@ -4,5 +4,5 @@ namespace UrlCrawler.Infrastructure;
 
 public interface IRabbitConnectionProvider
 {
-    IConnection CreateConnection(string clientName);
+    Task<IConnection> CreateConnection(string clientName, CancellationToken cancellationToken = default);
 }

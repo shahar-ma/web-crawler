@@ -17,6 +17,9 @@ public sealed class CrawlerDbContext(DbContextOptions<CrawlerDbContext> options)
             entity.HasKey(job => job.Id);
             entity.Property(job => job.RootUrl).HasMaxLength(2048);
             entity.Property(job => job.FailureReason).HasMaxLength(500);
+            // Optimistic concurrency: a tracked status change (e.g. API cancel) must not silently
+            // overwrite a transition the worker committed in the meantime.
+            entity.Property(job => job.Status).IsConcurrencyToken();
             if (Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
                 entity.Property(job => job.StartedAt).HasConversion<long>();
             entity.HasIndex(job => new { job.CreatedAt, job.Id });
@@ -28,7 +31,8 @@ public sealed class CrawlerDbContext(DbContextOptions<CrawlerDbContext> options)
         {
             entity.HasKey(page => page.Id);
             entity.Property(page => page.Url).HasMaxLength(2048);
-            entity.Property(page => page.UrlKey).HasMaxLength(64);
+            // SHA-256 hex: always 64 ASCII characters, so char(64) instead of nvarchar(64).
+            entity.Property(page => page.UrlKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
             entity.Property(page => page.Title).HasMaxLength(500);
             entity.Property(page => page.Error).HasMaxLength(500);
             entity.HasIndex(page => new { page.JobId, page.UrlKey }).IsUnique();

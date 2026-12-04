@@ -27,6 +27,22 @@ public sealed class CrawlJob
     public DateTimeOffset? CompletedAt { get; set; }
     public string? FailureReason { get; set; }
     public ICollection<CrawledPage> Pages { get; set; } = [];
+
+    public bool IsActive => Status is CrawlJobStatus.Queued or CrawlJobStatus.Running;
+
+    /// <summary>
+    /// Cancels an active job. Returns false (and changes nothing) when the job already reached a
+    /// terminal state. <see cref="Status"/> is a concurrency token, so persisting this change
+    /// fails if the worker moved the job on in the meantime instead of overwriting its result.
+    /// </summary>
+    public bool Cancel(DateTimeOffset now)
+    {
+        if (!IsActive)
+            return false;
+        Status = CrawlJobStatus.Canceled;
+        CompletedAt = now;
+        return true;
+    }
 }
 
 public sealed class CrawledPage
@@ -64,4 +80,7 @@ public sealed class OutboxMessage
     public DateTimeOffset? PublishedAt { get; set; }
 }
 
-public sealed record CrawlRequested(Guid JobId);
+/// <param name="JobId">The job to crawl.</param>
+/// <param name="TraceParent">W3C traceparent of the request that created the job, so the worker's
+/// spans join the API's trace. Optional: messages written before this field existed do not carry it.</param>
+public sealed record CrawlRequested(Guid JobId, string? TraceParent = null);

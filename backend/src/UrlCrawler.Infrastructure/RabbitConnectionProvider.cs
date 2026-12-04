@@ -9,10 +9,9 @@ public sealed class RabbitConnectionProvider(IConfiguration configuration) : IRa
     {
         Uri = new Uri(configuration["RabbitMq:Uri"]
             ?? throw new InvalidOperationException("Configure the RabbitMq:Uri setting before starting the service.")),
-        DispatchConsumersAsync = true,
         AutomaticRecoveryEnabled = true,
         NetworkRecoveryInterval = TimeSpan.FromSeconds(5)
     };
 
-    public IConnection CreateConnection(string clientName) => _factory.CreateConnection(clientName);
+    public async Task<IConnection> CreateConnection(string clientName, CancellationToken cancellationToken = default) => await _factory.CreateConnectionAsync(clientName, cancellationToken);
 }
