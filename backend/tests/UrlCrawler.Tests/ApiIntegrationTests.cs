@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using RabbitMQ.Client;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -37,17 +39,38 @@ public sealed class ApiIntegrationTests
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.StartsWith("/api/jobs/", response.Headers.Location!.OriginalString);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(CancellationToken.None));
-        var id = body.RootElement.GetProperty("id").GetGuid();
-        Assert.Equal("https://example.com/start", body.RootElement.GetProperty("rootUrl").GetString());
-        Assert.Equal(2, body.RootElement.GetProperty("maxDepth").GetInt32());
-        Assert.Equal("Queued", body.RootElement.GetProperty("status").GetString());
+        var body = JsonElement.Parse(await response.Content.ReadAsStringAsync(CancellationToken.None));
+        var id = body.GetProperty("id").GetGuid();
+        Assert.Equal("https://example.com/start", body.GetProperty("rootUrl").GetString());
+        Assert.Equal(2, body.GetProperty("maxDepth").GetInt32());
+        Assert.Equal(CrawlLimits.MaxPagesPerJob, body.GetProperty("maxPages").GetInt32());
+        Assert.Equal("Queued", body.GetProperty("status").GetString());
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CrawlerDbContext>();
         Assert.Equal(1, await db.Jobs.CountAsync(CancellationToken.None));
         var message = await db.Outbox.SingleAsync(CancellationToken.None);
         Assert.Equal(OutboxDispatcher.EventType, message.Type);
-        Assert.Equal(id, JsonDocument.Parse(message.Payload).RootElement.GetProperty("JobId").GetGuid());
+        Assert.Equal(id, JsonElement.Parse(message.Payload).GetProperty("JobId").GetGuid());
+    }
+
+    [Fact]
+    public async Task CreateJob_is_rate_limited_per_client()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        HttpStatusCode last = default;
+        for (var attempt = 0; attempt < 11; attempt++)
+        {
+            var response = await client.PostAsJsonAsync("/api/jobs", new { Url = "https://example.com/" }, CancellationToken.None);
+            last = response.StatusCode;
+            if (attempt < 10)
+                Assert.Equal(HttpStatusCode.Created, last);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+        // Reads are not rate limited.
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/jobs", CancellationToken.None)).StatusCode);
     }
 
     [Fact]
@@ -79,6 +102,7 @@ public sealed class ApiIntegrationTests
         Assert.Equal(2, list.RootElement.GetArrayLength());
         Assert.Equal(newer.Id, list.RootElement[0].GetProperty("id").GetGuid());
         Assert.Equal(1, list.RootElement[0].GetProperty("pagesCrawled").GetInt32());
+        Assert.Equal(CrawlLimits.MaxPagesPerJob, list.RootElement[0].GetProperty("maxPages").GetInt32());
         using var pageList = JsonDocument.Parse(await client.GetStringAsync("/api/jobs?page=0&pageSize=0", CancellationToken.None));
         Assert.Single(pageList.RootElement.EnumerateArray());
 
@@ -117,21 +141,28 @@ public sealed class ApiIntegrationTests
         {
             var response = await client.PostAsync($"/api/jobs/{active.Id}/cancel", null, CancellationToken.None);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal(CrawlJobStatus.Canceled, (await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == active.Id, CancellationToken.None)).Status);
-            Assert.NotNull((await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == active.Id, CancellationToken.None)).CompletedAt);
+            var saved = await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == active.Id, CancellationToken.None);
+            Assert.Equal(CrawlJobStatus.Canceled, saved.Status);
+            Assert.NotNull(saved.CompletedAt);
         }
 
-        await client.PostAsync($"/api/jobs/{completed.Id}/cancel", null, CancellationToken.None);
+        var terminal = await client.PostAsync($"/api/jobs/{completed.Id}/cancel", null, CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK, terminal.StatusCode);
+        using var body = JsonDocument.Parse(await terminal.Content.ReadAsStringAsync(CancellationToken.None));
+        Assert.Equal("Completed", body.RootElement.GetProperty("status").GetString());
         Assert.Equal(CrawlJobStatus.Completed, (await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == completed.Id, CancellationToken.None)).Status);
     }
 
     [Fact]
-    public async Task Health_endpoint_reports_database_connectivity_and_development_serves_swagger()
+    public async Task Health_endpoints_report_database_connectivity_and_broker_readiness()
     {
         using var factory = new ApiFactory();
         using var client = factory.CreateClient();
 
         Assert.Equal("Healthy", (await client.GetStringAsync("/health", CancellationToken.None)).Trim());
+        Assert.Equal("Healthy", (await client.GetStringAsync("/health/live", CancellationToken.None)).Trim());
+        var ready = await client.GetAsync("/health/ready", CancellationToken.None);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode); // the test broker is unreachable
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/swagger/index.html", CancellationToken.None)).StatusCode);
     }
 
@@ -143,7 +174,13 @@ public sealed class ApiIntegrationTests
         Status = status
     };
 
-    private sealed class ApiFactory : WebApplicationFactory<Program>
+    private sealed class UnreachableBroker : IRabbitConnectionProvider
+    {
+        Task<IConnection> IRabbitConnectionProvider.CreateConnection(string clientName, CancellationToken cancellationToken) =>
+            throw new NotImplementedException("The broker is unavailable in tests.");
+    }
+
+    private sealed class ApiFactory : WebApplicationFactory<Api.IApiMarker>
     {
         private readonly string _databaseName = Guid.NewGuid().ToString();
 
@@ -160,7 +197,11 @@ public sealed class ApiIntegrationTests
             {
                 services.RemoveAll<CrawlerDbContext>();
                 services.RemoveAll<DbContextOptions<CrawlerDbContext>>();
+                services.RemoveAll<IDbContextOptionsConfiguration<CrawlerDbContext>>();
                 services.AddDbContext<CrawlerDbContext>(options => options.UseInMemoryDatabase(_databaseName));
+                // No real broker: keeps tests offline and makes the readiness result deterministic.
+                services.RemoveAll<IRabbitConnectionProvider>();
+                services.AddSingleton<IRabbitConnectionProvider, UnreachableBroker>();
             });
         }
     }

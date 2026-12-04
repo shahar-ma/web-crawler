@@ -38,6 +38,7 @@ public sealed class ApiModelTests
         Assert.Equal(job.CompletedAt, summary.CompletedAt);
         Assert.Equal(job.FailureReason, summary.FailureReason);
         Assert.Equal(3, summary.PagesCrawled);
+        Assert.Equal(CrawlLimits.MaxPagesPerJob, summary.MaxPages);
         Assert.Equal(["https://example.com/a", "https://example.com/B", "https://example.com/z"],
             summary.Pages.Select(page => page.Url));
         Assert.Equal(0.5, summary.Pages[0].DomainLinkRatio);

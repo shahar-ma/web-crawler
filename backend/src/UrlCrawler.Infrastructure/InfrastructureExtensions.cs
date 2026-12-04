@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using UrlCrawler.Domain;
 
 namespace UrlCrawler.Infrastructure;
 
@@ -11,6 +13,8 @@ public static class InfrastructureExtensions
     {
         services.AddDbContext<CrawlerDbContext>(options =>
             options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IHostResolver, SystemHostResolver>();
         services.AddSingleton<RabbitConnectionProvider>();
         services.AddSingleton<IRabbitConnectionProvider>(provider => provider.GetRequiredService<RabbitConnectionProvider>());
         return services;

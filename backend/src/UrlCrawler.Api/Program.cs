@@ -1,8 +1,13 @@
-using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using UrlCrawler.Api;
 using UrlCrawler.Infrastructure;
+using UrlCrawler.Infrastructure.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("CrawlerDb")
@@ -10,7 +15,16 @@ var connectionString = builder.Configuration.GetConnectionString("CrawlerDb")
 
 builder.Services.AddCrawlerInfrastructure(connectionString);
 builder.Services.AddOutboxDispatcher();
-builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("sql-server", HealthStatus.Unhealthy);
+builder.Services.AddCrawlerTelemetry(builder.Configuration, "urlcrawler-api",
+    tracing => tracing.AddAspNetCoreInstrumentation(),
+    metrics => metrics.AddAspNetCoreInstrumentation());
+
+// /health        database only (kept for the UI and existing probes)
+// /health/live   process is up, no dependencies checked
+// /health/ready  database and broker
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("sql-server", HealthStatus.Unhealthy, ["ready"])
+    .AddCheck<RabbitMqHealthCheck>("rabbitmq", HealthStatus.Unhealthy, ["ready"]);
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddEndpointsApiExplorer();
@@ -25,14 +39,33 @@ builder.Services.AddSwaggerGen(_ =>
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(cors => cors.AddDefaultPolicy(policy =>
     policy.WithOrigins(allowedOrigins).AllowAnyHeader().WithMethods("GET", "POST")));
+
+// Behind a reverse proxy (nginx in docker compose) the socket peer is the proxy, so per-client
+// limits only work if the forwarded client address is honoured. Enable only behind a trusted proxy.
+var forwardedHeaders = builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled");
+if (forwardedHeaders)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
+
+var createJobPermits = builder.Configuration.GetValue<int?>("RateLimiting:CreateJobPermitsPerMinute") ?? 10;
 builder.Services.AddRateLimiter(limiter =>
 {
     limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    limiter.AddFixedWindowLimiter("create-job", o =>
+    // One bucket per client address; a single global bucket would let one caller starve everyone.
+    limiter.AddPolicy("create-job", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
         {
-            o.PermitLimit = 10;
-            o.Window = TimeSpan.FromMinutes(1);
-        });
+            PermitLimit = createJobPermits,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 var app = builder.Build();
 
@@ -41,16 +74,26 @@ await InitializeDatabaseAsync(app);
 if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
     app.UseSwagger();
-    app.UseSwaggerUI( _ =>
+    app.UseSwaggerUI(_ =>
     {
         _.SwaggerEndpoint("/swagger/v1/swagger.json", "UrlCrawler.Api V1");
     });
 }
 
+if (forwardedHeaders)
+    app.UseForwardedHeaders();
 app.UseCors();
 app.UseRateLimiter();
-app.MapHealthChecks("/health").DisableRateLimiting();
-app.Map();
+app.MapHealthChecks("/health", new HealthCheckOptions
+{
+    Predicate = check => check.Name == "sql-server"
+}).DisableRateLimiting();
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).DisableRateLimiting();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready")
+}).DisableRateLimiting();
+app.MapJobEndpoints();
 
 app.Run();
 
@@ -59,19 +102,11 @@ static async Task InitializeDatabaseAsync(WebApplication app)
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<CrawlerDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-    for (var attempt = 1; attempt <= 12; attempt++)
-    {
-        try
-        {
-            await db.Database.EnsureCreatedAsync();
-            return;
-        }
-        catch (Exception exception) when (attempt < 12)
-        {
-            logger.LogWarning(exception, "Database initialization attempt {Attempt} failed", attempt);
-            await Task.Delay(TimeSpan.FromSeconds(5));
-        }
-    }
+    await DatabaseInitializer.RetryAsync(
+        cancellationToken => DatabaseInitializer.InitializeAsync(db, cancellationToken),
+        logger,
+        maxAttempts: 12,
+        delay: TimeSpan.FromSeconds(5),
+        app.Services.GetRequiredService<TimeProvider>(),
+        CancellationToken.None);
 }
-
-public partial class Program;

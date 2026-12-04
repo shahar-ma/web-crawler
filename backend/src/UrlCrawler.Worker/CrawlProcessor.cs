@@ -1,36 +1,48 @@
-using AngleSharp.Html.Parser;
 using Microsoft.EntityFrameworkCore;
-using System.Net.Sockets;
+using Microsoft.Extensions.Options;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using UrlCrawler.Domain;
 using UrlCrawler.Infrastructure;
+using UrlCrawler.Infrastructure.Telemetry;
 
 namespace UrlCrawler.Worker;
 
 public sealed class CrawlProcessor(
     CrawlerDbContext db,
-    HttpClient httpClient,
+    IPageFetcher fetcher,
+    IHtmlPageParser parser,
+    IOptions<CrawlerOptions> options,
+    TimeProvider timeProvider,
     ILogger<CrawlProcessor> logger) : ICrawlProcessor
 {
-    private const int MaxPagesPerJob = 25;
-    private const int MaxLinksPerPage = 250;
-    private const int MaxHtmlBytes = 2 * 1024 * 1024;
     private static readonly TimeSpan StaleJobAge = TimeSpan.FromMinutes(10);
 
     public async Task ProcessAsync(CrawlRequested message, CancellationToken cancellationToken)
     {
+        using var activity = StartActivity(message);
+        using var logScope = logger.BeginScope(new Dictionary<string, object> { ["JobId"] = message.JobId });
+
         if (!await TryClaimJobAsync(message.JobId, cancellationToken))
             return;
 
+        var startedAt = timeProvider.GetTimestamp();
         try
         {
             var job = await LoadJobAsync(message.JobId, cancellationToken);
-            var root = new Uri(job.RootUrl);
-            var state = await LoadCrawlStateAsync(job, root, cancellationToken);
-            var processed = await CrawlPendingPagesAsync(job, root, state, cancellationToken);
-            if (processed.HasValue)
-                await CompleteJobAsync(job.Id, processed.Value, cancellationToken);
+            var context = new CrawlContext(new Uri(job.RootUrl));
+            var state = await LoadCrawlStateAsync(job, context.Root, cancellationToken);
+            var processed = await CrawlPendingPagesAsync(job, context, state, cancellationToken);
+            if (processed is null)
+                return; // the job was canceled (or otherwise stopped) while crawling
+
+            if (context.RootError is not null)
+                await FailClaimedJobAsync(job.Id,
+                    new InvalidOperationException($"The root page could not be crawled: {context.RootError}"),
+                    cancellationToken);
+            else
+                await CompleteJobAsync(job.Id, processed.Value, startedAt, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -39,14 +51,36 @@ public sealed class CrawlProcessor(
         }
         catch (Exception exception)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
             await FailClaimedJobAsync(message.JobId, exception, cancellationToken);
         }
     }
 
+    private static Activity? StartActivity(CrawlRequested message)
+    {
+        ActivityContext parent = default;
+        if (!string.IsNullOrEmpty(message.TraceParent))
+            _ = ActivityContext.TryParse(message.TraceParent, null, out parent);
+
+        var activity = CrawlerTelemetry.Source.StartActivity("crawl.process", ActivityKind.Consumer, parent);
+        activity?.SetTag("crawl.job_id", message.JobId);
+        return activity;
+    }
+
     private async Task<bool> TryClaimJobAsync(Guid jobId, CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = timeProvider.GetUtcNow();
         var staleBefore = now - StaleJobAge;
+
+        // A Running job is only reclaimed when its worker looks dead: StartedAt is old AND no page
+        // was saved recently. Saving a page doubles as the job heartbeat, so a long crawl is not
+        // taken over by a second worker. (Queued jobs, including ones reset on shutdown, always claim.)
+        var existing = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == jobId, cancellationToken);
+        if (existing is null)
+            return false;
+        if (existing.Status == CrawlJobStatus.Running && await HasRecentActivityAsync(jobId, staleBefore, cancellationToken))
+            return false;
+
         var claimed = await db.Jobs
             .Where(job => job.Id == jobId &&
                 (job.Status == CrawlJobStatus.Queued ||
@@ -56,6 +90,16 @@ public sealed class CrawlProcessor(
                 .SetProperty(job => job.StartedAt, (DateTimeOffset?)now)
                 .SetProperty(job => job.FailureReason, (string?)null), cancellationToken);
         return claimed > 0;
+    }
+
+    private async Task<bool> HasRecentActivityAsync(Guid jobId, DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        // At most MaxPagesPerJob rows; compared in memory so it behaves the same on every provider.
+        var crawledAt = await db.Pages.AsNoTracking()
+            .Where(page => page.JobId == jobId)
+            .Select(page => page.CrawledAt)
+            .ToListAsync(cancellationToken);
+        return crawledAt.Any(value => value > since);
     }
 
     private Task<CrawlJob> LoadJobAsync(Guid jobId, CancellationToken cancellationToken) =>
@@ -91,20 +135,36 @@ public sealed class CrawlProcessor(
     }
 
     private async Task<int?> CrawlPendingPagesAsync(
-        CrawlJob job, Uri root, CrawlState state, CancellationToken cancellationToken)
+        CrawlJob job, CrawlContext context, CrawlState state, CancellationToken cancellationToken)
     {
+        var settings = options.Value;
+        if (state.Pending.Count > 0 && settings.RespectRobotsTxt)
+        {
+            var robots = await fetcher.FetchRobotsTxtAsync(context.Root, cancellationToken);
+            context.Robots = RobotsPolicy.Parse(robots, settings.ProductToken);
+        }
+
         var processed = state.Processed;
-        while (state.Pending.Count > 0 && processed < MaxPagesPerJob)
+        var first = true;
+        while (state.Pending.Count > 0 && processed < CrawlLimits.MaxPagesPerJob)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!first && settings.RequestDelay > TimeSpan.Zero)
+                await Task.Delay(settings.RequestDelay, timeProvider, cancellationToken);
+            first = false;
             if (!await IsJobRunningAsync(job.Id, cancellationToken))
                 return null;
 
             var (url, depth) = state.Pending.Dequeue();
-            var page = await CrawlPageAsync(job.Id, root, url, depth, cancellationToken);
+            var page = await CrawlPageAsync(job.Id, context, url, depth, cancellationToken);
             db.Pages.Add(page);
             await db.SaveChangesAsync(cancellationToken);
             processed++;
+            state.Seen.Add(page.Url);
+            CrawlerTelemetry.PagesCrawled.Add(1, new KeyValuePair<string, object?>("status", page.Status.ToString()));
+
+            if (depth == 0 && page.Status != CrawledPageStatus.Completed)
+                context.RootError ??= page.Error ?? "unknown error";
             EnqueueNextPages(job, page, depth, state);
         }
 
@@ -132,14 +192,70 @@ public sealed class CrawlProcessor(
         }
     }
 
-    private async Task CompleteJobAsync(Guid jobId, int processed, CancellationToken cancellationToken)
+    private async Task<CrawledPage> CrawlPageAsync(
+        Guid jobId, CrawlContext context, Uri url, int depth, CancellationToken cancellationToken)
     {
-        var completedAt = DateTimeOffset.UtcNow;
+        var page = NewPage(jobId, url, depth);
+
+        if (!context.Robots.IsAllowed(url.PathAndQuery))
+        {
+            page.Status = CrawledPageStatus.Skipped;
+            page.Error = "Blocked by robots.txt.";
+            return page;
+        }
+
+        var result = await fetcher.FetchAsync(url, cancellationToken);
+        if (result.Outcome != FetchOutcome.Success)
+        {
+            page.Status = result.Outcome == FetchOutcome.Failed ? CrawledPageStatus.Failed : CrawledPageStatus.Skipped;
+            page.Error = result.Error;
+            return page;
+        }
+
+        if (depth == 0 && !PublicUrlPolicy.IsSameOrigin(context.Root, result.FinalUrl))
+        {
+            // The root redirected (http to https, apex to www). Adopt the final origin so links on
+            // this and later pages are classified against it, and persist it so a resumed run agrees.
+            context.Root = new Uri(PublicUrlPolicy.Normalize(result.FinalUrl));
+            page = NewPage(jobId, context.Root, 0);
+            await UpdateRootUrlAsync(jobId, context.Root.AbsoluteUri, cancellationToken);
+        }
+
+        var parsed = parser.Parse(result.Html!, result.FinalUrl, context.Root);
+        page.Title = parsed.Title;
+        page.Links = [.. parsed.Links];
+        page.TotalLinks = page.Links.Count;
+        page.InternalLinks = page.Links.Count(link => link.IsInternal);
+        page.Status = CrawledPageStatus.Completed;
+        return page;
+    }
+
+    private static CrawledPage NewPage(Guid jobId, Uri url, int depth)
+    {
+        var normalized = PublicUrlPolicy.Normalize(url);
+        return new CrawledPage
+        {
+            JobId = jobId,
+            Url = normalized,
+            UrlKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized))),
+            Depth = depth
+        };
+    }
+
+    private Task<int> UpdateRootUrlAsync(Guid jobId, string rootUrl, CancellationToken cancellationToken) =>
+        db.Jobs.Where(job => job.Id == jobId && job.Status == CrawlJobStatus.Running)
+            .ExecuteUpdateAsync(updates => updates.SetProperty(job => job.RootUrl, rootUrl), cancellationToken);
+
+    private async Task CompleteJobAsync(Guid jobId, int processed, long startedAt, CancellationToken cancellationToken)
+    {
+        var completedAt = timeProvider.GetUtcNow();
         await db.Jobs.Where(item => item.Id == jobId && item.Status == CrawlJobStatus.Running)
             .ExecuteUpdateAsync(updates => updates
                 .SetProperty(item => item.Status, CrawlJobStatus.Completed)
                 .SetProperty(item => item.CompletedAt, (DateTimeOffset?)completedAt), cancellationToken);
-        logger.LogInformation("Crawl job {JobId} completed with {PageCount} pages", jobId, processed);
+        CrawlerTelemetry.JobDuration.Record(timeProvider.GetElapsedTime(startedAt).TotalSeconds);
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation("Crawl job {JobId} completed with {PageCount} pages", jobId, processed);
     }
 
     private Task<int> ResetClaimedJobAsync(Guid jobId) => db.Jobs
@@ -150,10 +266,8 @@ public sealed class CrawlProcessor(
 
     private async Task FailClaimedJobAsync(Guid jobId, Exception exception, CancellationToken cancellationToken)
     {
-        var completedAt = DateTimeOffset.UtcNow;
-        var failureReason = exception.Message.Length > 500
-            ? exception.Message[..500]
-            : exception.Message;
+        var completedAt = timeProvider.GetUtcNow();
+        var failureReason = TextLimits.Limit(exception.Message, 500) ?? "The crawl failed.";
         await db.Jobs.Where(job => job.Id == jobId && job.Status == CrawlJobStatus.Running)
             .ExecuteUpdateAsync(updates => updates
                 .SetProperty(job => job.Status, CrawlJobStatus.Failed)
@@ -165,112 +279,11 @@ public sealed class CrawlProcessor(
     private sealed record CrawlState(
         Queue<(Uri Url, int Depth)> Pending, HashSet<string> Seen, int Processed);
 
-    private async Task<CrawledPage> CrawlPageAsync(
-        Guid jobId,
-        Uri root,
-        Uri url,
-        int depth,
-        CancellationToken cancellationToken)
+    /// <summary>Mutable per-run state: the effective crawl root, robots rules and any root failure.</summary>
+    private sealed class CrawlContext(Uri root)
     {
-        var page = new CrawledPage
-        {
-            JobId = jobId,
-            Url = PublicUrlPolicy.Normalize(url),
-            UrlKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(PublicUrlPolicy.Normalize(url)))),
-            Depth = depth
-        };
-
-        try
-        {
-            await PublicUrlPolicy.EnsurePublicHostAsync(url, cancellationToken);
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.UserAgent.ParseAdd("UrlCrawlerDemo/1.0 (+https://github.com/WMalka/UrlCrawler)");
-            using var response = await httpClient.SendAsync(request,
-                HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                page.Status = CrawledPageStatus.Failed;
-                page.Error = $"HTTP {(int)response.StatusCode}";
-                return page;
-            }
-            if (response.Content.Headers.ContentType?.MediaType is not { } mediaType ||
-                !mediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
-            {
-                page.Status = CrawledPageStatus.Skipped;
-                page.Error = "The response is not HTML.";
-                return page;
-            }
-            if (response.Content.Headers.ContentLength > MaxHtmlBytes)
-            {
-                page.Status = CrawledPageStatus.Skipped;
-                page.Error = "The HTML document exceeds the 2 MB limit.";
-                return page;
-            }
-
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            using var bounded = new MemoryStream();
-            var buffer = new byte[8192];
-            while (bounded.Length <= MaxHtmlBytes)
-            {
-                var read = await stream.ReadAsync(buffer, cancellationToken);
-                if (read == 0)
-                    break;
-                await bounded.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            }
-            if (bounded.Length > MaxHtmlBytes)
-            {
-                page.Status = CrawledPageStatus.Skipped;
-                page.Error = "The HTML document exceeds the 2 MB limit.";
-                return page;
-            }
-
-            bounded.Position = 0;
-            using var reader = new StreamReader(bounded);
-            var document = await new HtmlParser().ParseDocumentAsync(await reader.ReadToEndAsync(cancellationToken));
-            page.Title = Limit(document.Title?.Trim(), 500);
-            page.Links = [.. document.QuerySelectorAll("a[href]")
-                .Take(MaxLinksPerPage)
-                .Select(anchor => CreateLink(anchor.GetAttribute("href"), anchor.TextContent, url, root))
-                .Where(link => link is not null)
-                .Cast<CrawledLink>()];
-            page.TotalLinks = page.Links.Count;
-            page.InternalLinks = page.Links.Count(link => link.IsInternal);
-            page.Status = CrawledPageStatus.Completed;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or
-                                           InvalidOperationException or SocketException)
-        {
-            page.Status = CrawledPageStatus.Failed;
-            page.Error = Limit(exception.Message, 500);
-        }
-
-        return page;
-    }
-
-    private static CrawledLink? CreateLink(string? href, string? anchorText, Uri pageUrl, Uri root)
-    {
-        if (!Uri.TryCreate(pageUrl, href, out var target) ||
-            (target.Scheme != Uri.UriSchemeHttp && target.Scheme != Uri.UriSchemeHttps))
-            return null;
-        var targetUrl = PublicUrlPolicy.Normalize(target);
-        if (targetUrl.Length > 2048)
-            return null;
-        return new CrawledLink
-        {
-            TargetUrl = targetUrl,
-            AnchorText = Limit(anchorText?.Trim(), 500),
-            IsInternal = PublicUrlPolicy.IsSameOrigin(root, target)
-        };
-    }
-
-    private static string? Limit(string? value, int length)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        return value.Length <= length ? value : value[..length];
+        public Uri Root { get; set; } = root;
+        public RobotsPolicy Robots { get; set; } = RobotsPolicy.AllowAll;
+        public string? RootError { get; set; }
     }
 }

@@ -1,9 +1,7 @@
 # UrlCrawler.Domain
 
-URLScout's dependency-light domain project defines crawl jobs, crawled pages/links, outbox messages, lifecycle statuses, and the `CrawlRequested` event. `PublicUrlPolicy` validates and normalizes HTTP(S) URLs, compares origins, and rejects loopback, private, reserved, and otherwise non-public IP destinations.
+UrlCrawler's dependency-light domain project defines crawl jobs, crawled pages/links, outbox messages, lifecycle statuses, `CrawlLimits`, and the `CrawlRequested` event (which optionally carries the W3C `traceparent`). `CrawlJob.Cancel` encapsulates the cancel transition; `Status` is an optimistic-concurrency token in the persistence model.
 
-## Tests and coverage
+`PublicUrlPolicy` validates and normalizes HTTP(S) URLs, compares origins and sites, and classifies addresses: loopback, private, reserved, multicast, IPv4-mapped, and IPv6 ranges that embed or alias IPv4 (6to4, NAT64, Teredo, IPv4-compatible) are all rejected. Name resolution goes through `IHostResolver`, so the domain performs no network I/O.
 
-Domain behavior is tested with xUnit table-driven URL and IP cases plus entity/link-ratio checks. Run from the backend directory with `dotnet test .\tests\UrlCrawler.Tests\UrlCrawler.Tests.csproj --collect:"XPlat Code Coverage"`. The latest full-suite run on 2026-11-09 passed all 76 tests; measured line/branch coverage was **99.0% / 94.4%** for `UrlCrawler.Domain` (API 94.0% / 96.7%, Infrastructure 96.6% / 91.7%, Worker 93.1% / 96.1%; overall 94.8% / 95.1%).
-
-See the backend README for the complete coverage snapshot and remaining test priorities.
+An architecture test enforces that this assembly never depends on EF Core, RabbitMQ, OpenTelemetry, or the other projects. See `tests/UrlCrawler.Tests/README.md` for how to run the tests and read coverage.

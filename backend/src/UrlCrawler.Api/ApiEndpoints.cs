@@ -1,13 +1,15 @@
 using Microsoft.EntityFrameworkCore;
+using System.Diagnostics;
 using System.Text.Json;
 using UrlCrawler.Domain;
 using UrlCrawler.Infrastructure;
+using UrlCrawler.Infrastructure.Telemetry;
 
 namespace UrlCrawler.Api;
 
 internal static class ApiEndpoints
 {
-    public static void Map(this WebApplication app)
+    public static void MapJobEndpoints(this WebApplication app)
     {
         app.MapGet("/api/jobs", (int? page, int? pageSize, CrawlerDbContext db, CancellationToken ct) =>
             ListJobsAsync(page, pageSize, db, ct)).WithName("ListJobs");
@@ -28,10 +30,9 @@ internal static class ApiEndpoints
         var take = Math.Clamp(pageSize ?? 20, 1, 50);
         var skip = (int)Math.Min(Math.Max((long)(page ?? 0), 0) * take, int.MaxValue);
         var jobs = await db.Jobs.AsNoTracking()
-            .OrderByDescending(job => job.CreatedAt)
+            .OrderByDescending(job => job.CreatedAt).ThenByDescending(job => job.Id)
             .Skip(skip).Take(take)
-            .Select(job => new
-            {
+            .Select(job => new JobListItem(
                 job.Id,
                 job.RootUrl,
                 job.MaxDepth,
@@ -40,8 +41,8 @@ internal static class ApiEndpoints
                 job.StartedAt,
                 job.CompletedAt,
                 job.FailureReason,
-                PagesCrawled = db.Pages.Count(page => page.JobId == job.Id)
-            })
+                db.Pages.Count(page => page.JobId == job.Id),
+                CrawlLimits.MaxPagesPerJob))
             .ToListAsync(cancellationToken);
 
         return Results.Ok(jobs);
@@ -54,8 +55,8 @@ internal static class ApiEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["url"] = [error!] });
         if (request.Url.Length > 2048)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["url"] = ["URLs must be 2048 characters or fewer."] });
-        if (request.MaxDepth is < 0 or > 3)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["maxDepth"] = ["Depth must be between 0 and 3."] });
+        if (request.MaxDepth is < 0 or > CrawlLimits.MaxDepth)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["maxDepth"] = [$"Depth must be between 0 and {CrawlLimits.MaxDepth}."] });
 
         var job = new CrawlJob
         {
@@ -66,12 +67,14 @@ internal static class ApiEndpoints
         var outboxMessage = new OutboxMessage
         {
             Type = OutboxDispatcher.EventType,
-            Payload = JsonSerializer.Serialize(new CrawlRequested(job.Id))
+            // The traceparent travels in the payload so the worker spans join this request trace.
+            Payload = JsonSerializer.Serialize(new CrawlRequested(job.Id, Activity.Current?.Id))
         };
 
         db.Jobs.Add(job);
         db.Outbox.Add(outboxMessage);
         await db.SaveChangesAsync(cancellationToken);
+        CrawlerTelemetry.JobsCreated.Add(1);
         return Results.Created($"/api/jobs/{job.Id}", ApiModelMapper.ToSummary(job));
     }
 
@@ -105,11 +108,21 @@ internal static class ApiEndpoints
         var job = await db.Jobs.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (job is null)
             return Results.NotFound();
-        if (job.Status is CrawlJobStatus.Queued or CrawlJobStatus.Running)
+
+        if (job.Cancel(DateTimeOffset.UtcNow))
         {
-            job.Status = CrawlJobStatus.Canceled;
-            job.CompletedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The worker (or another caller) changed the status first; report the state that won.
+                db.ChangeTracker.Clear();
+                job = await db.Jobs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+                if (job is null)
+                    return Results.NotFound();
+            }
         }
         return Results.Ok(new { job.Id, job.Status });
     }

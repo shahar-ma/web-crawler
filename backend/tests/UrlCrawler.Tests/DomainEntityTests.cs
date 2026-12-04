@@ -36,5 +36,34 @@ public sealed class DomainEntityTests
         Assert.InRange(outbox.CreatedAt, before, DateTimeOffset.UtcNow);
         Assert.Null(outbox.PublishedAt);
         Assert.Equal(new CrawlRequested(job.Id), new CrawlRequested(job.Id));
+        Assert.Null(new CrawlRequested(job.Id).TraceParent);
+    }
+
+    [Theory]
+    [InlineData(CrawlJobStatus.Queued)]
+    [InlineData(CrawlJobStatus.Running)]
+    public void Cancel_marks_active_jobs_as_canceled(CrawlJobStatus status)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var job = new CrawlJob { RootUrl = "https://example.com", Status = status };
+
+        Assert.True(job.Cancel(now));
+
+        Assert.Equal(CrawlJobStatus.Canceled, job.Status);
+        Assert.Equal(now, job.CompletedAt);
+    }
+
+    [Theory]
+    [InlineData(CrawlJobStatus.Completed)]
+    [InlineData(CrawlJobStatus.Failed)]
+    [InlineData(CrawlJobStatus.Canceled)]
+    public void Cancel_leaves_terminal_jobs_untouched(CrawlJobStatus status)
+    {
+        var job = new CrawlJob { RootUrl = "https://example.com", Status = status };
+
+        Assert.False(job.Cancel(DateTimeOffset.UtcNow));
+
+        Assert.Equal(status, job.Status);
+        Assert.Null(job.CompletedAt);
     }
 }
