@@ -50,7 +50,7 @@ public sealed class PublicUrlPolicyEdgeTests
     [InlineData("http://[2001:4860:4860::8888]/")]
     public async Task EnsurePublicHostAsync_accepts_public_ip_addresses(string value)
     {
-        await PublicUrlPolicy.EnsurePublicHostAsync(new Uri(value), new StubResolver(), CancellationToken.None);
+        await AssertPublicHostCreated(new Uri(value), new StubResolver());
     }
 
     [Theory]
@@ -88,8 +88,7 @@ public sealed class PublicUrlPolicyEdgeTests
     public async Task EnsurePublicHostAsync_accepts_names_resolving_only_to_public_addresses()
     {
         var resolver = new StubResolver(IPAddress.Parse("8.8.8.8"), IPAddress.Parse("2606:4700:4700::1111"));
-
-        await PublicUrlPolicy.EnsurePublicHostAsync(new Uri("http://public.example/"), resolver, CancellationToken.None);
+        await AssertPublicHostCreated(new Uri("http://public.example/"), resolver);
     }
 
     [Fact]
@@ -114,5 +113,12 @@ public sealed class PublicUrlPolicyEdgeTests
     public void IsSameSite_ignores_scheme_port_and_leading_www(string first, string second, bool expected)
     {
         Assert.Equal(expected, PublicUrlPolicy.IsSameSite(new Uri(first), new Uri(second)));
+    }
+
+    private static async Task AssertPublicHostCreated(Uri uri, IHostResolver resolver)
+    {
+        Task publicHostCreated = PublicUrlPolicy.EnsurePublicHostAsync(uri, resolver, CancellationToken.None);
+        await publicHostCreated;
+        Assert.True(publicHostCreated.IsCompletedSuccessfully);
     }
 }

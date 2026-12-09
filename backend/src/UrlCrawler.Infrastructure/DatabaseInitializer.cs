@@ -26,7 +26,7 @@ public static class DatabaseInitializer
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
-        for (var attempt = 1; ; attempt++)
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             try
             {

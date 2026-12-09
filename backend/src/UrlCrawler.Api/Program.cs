@@ -95,7 +95,9 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 }).DisableRateLimiting();
 app.MapJobEndpoints();
 
+#pragma warning disable S6966
 app.Run();
+#pragma warning restore S6966
 
 static async Task InitializeDatabaseAsync(WebApplication app)
 {

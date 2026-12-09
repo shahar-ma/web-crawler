@@ -17,7 +17,7 @@ public static class SafeSocketConnector
             var host = context.DnsEndPoint.Host;
             var port = context.DnsEndPoint.Port;
             IReadOnlyList<IPAddress> addresses = IPAddress.TryParse(host, out var literal)
-                ? new[] { literal }
+                ? [literal]
                 : await resolver.ResolveAsync(host, cancellationToken);
 
             if (addresses.Count == 0 || addresses.Any(address => !PublicUrlPolicy.IsPublicAddress(address)))
