@@ -7,7 +7,7 @@ RUN dotnet restore backend/src/UrlCrawler.Worker/UrlCrawler.Worker.csproj
 COPY backend/src/ backend/src/
 RUN dotnet publish backend/src/UrlCrawler.Worker/UrlCrawler.Worker.csproj -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0
+FROM mcr.microsoft.com/dotnet/runtime:10.0-noble-chiseled
 WORKDIR /app
 COPY --from=build /app/publish .
 USER $APP_UID
