@@ -1,3 +1,13 @@
+// UrlCrawler API startup wiring.
+//
+// Registers the crawler infrastructure (EF Core/SQL Server, RabbitMQ) and the transactional
+// outbox dispatcher, OpenTelemetry tracing and metrics, the three health endpoints
+// (/health, /health/live, /health/ready), Swagger (Development, or when Swagger:Enabled is set),
+// CORS for the configured origins, optional forwarded-headers handling behind a trusted proxy,
+// and the per-client "create-job" rate limiter. The database schema is created/verified with
+// retries before the app starts serving, then the job endpoints are mapped. The
+// ConnectionStrings:CrawlerDb setting is required; startup fails fast without it.
+
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
