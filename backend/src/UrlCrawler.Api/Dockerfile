@@ -10,8 +10,12 @@ COPY backend/src/ backend/src/
 RUN dotnet publish backend/src/UrlCrawler.Api/UrlCrawler.Api.csproj -c Release -o /app/publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0
+# The .NET 11 images are Ubuntu 26.04 based and ship Canonical's pebble
+# service manager, which this image never runs (the entrypoint is dotnet).
+# Its Go runtime carries HIGH CVEs, so remove the unused binary.
 RUN apt-get update && \
     apt-get upgrade -y --only-upgrade libc6 libc-bin && \
+    rm -f /usr/bin/pebble && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/publish .
