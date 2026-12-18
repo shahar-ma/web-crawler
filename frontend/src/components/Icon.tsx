@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react'
 
+/**
+ * Names of the inline SVG icons available to {@link Icon}:
+ * `grid` (overview), `globe` (crawl jobs and pages), `pulse` (activity and
+ * brand mark), `clock` (completed/time), `arrow` (submit), `external`
+ * (opens in a new tab), `chevron` (navigate/expand), and `plus` (start).
+ */
 export type IconName = 'grid' | 'globe' | 'pulse' | 'clock' | 'arrow' | 'external' | 'chevron' | 'plus'
 
 const iconContent: Record<IconName, ReactNode> = {
@@ -13,6 +19,21 @@ const iconContent: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
 }
 
-export function Icon({ name, size = 18 }: Readonly<{ name: IconName; size?: number }>) {
+/** Props for {@link Icon}. */
+export type IconProps = {
+  /** Which icon to render. */
+  name: IconName
+  /** Width and height in pixels. Defaults to 18. */
+  size?: number
+}
+
+/**
+ * Decorative inline SVG icon drawn with the current text color. Hidden from
+ * assistive technology; label the surrounding control instead.
+ *
+ * @param props - See {@link IconProps}.
+ * @returns The icon as an `svg` element.
+ */
+export function Icon({ name, size = 18 }: Readonly<IconProps>) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{iconContent[name]}</svg>
 }

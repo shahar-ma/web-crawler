@@ -5,6 +5,11 @@ import { PageFooter, Sidebar, TopBar, WelcomeRow } from './components/Layout'
 import { OverviewPanels, StatsGrid } from './components/Overview'
 import { useCrawlDashboard } from './hooks/useCrawlDashboard'
 
+/**
+ * Root dashboard component. Shows the overview (stats, start form, recent
+ * crawls) or, when a job is selected, its detail view. All state and polling
+ * live in {@link useCrawlDashboard}.
+ */
 function App() {
   const dashboard = useCrawlDashboard()
   const { jobs, selectedJob, apiHealthy, error, stats, onNavigateHome, onDismissError } = dashboard
