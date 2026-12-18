@@ -7,6 +7,7 @@
     <UserSecretsId>dotnet-UrlCrawler.Worker-3e64478c-33a2-4688-b9bd-6ff331e40611</UserSecretsId>
     <AnalysisLevel>latest</AnalysisLevel>
     <EnforceCodeStyleInBuild>True</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <ItemGroup>
