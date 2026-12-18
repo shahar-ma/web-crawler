@@ -1,3 +1,7 @@
+// Worker host startup: binds the "Crawler" options, registers the shared infrastructure
+// (database, RabbitMQ, telemetry), the singleton page fetcher and HTML parser, the scoped
+// crawl processor, and the RabbitMQ consumer hosted service. The connection string is
+// required; the worker refuses to start without it.
 using System.Net;
 using UrlCrawler.Domain;
 using UrlCrawler.Infrastructure;
