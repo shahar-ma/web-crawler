@@ -4,7 +4,23 @@ import type { DashboardViewModel } from '../hooks/useCrawlDashboard'
 import { Icon } from './Icon'
 import { StatusBadge } from './StatusBadge'
 
-export function JobDetails({ dashboard, job }: Readonly<{ dashboard: DashboardViewModel; job: Job }>) {
+/** Props for {@link JobDetails}. */
+export type JobDetailsProps = {
+  /** Dashboard state and actions; supplies progress, link expansion, and cancellation. */
+  dashboard: DashboardViewModel
+  /** The job being inspected, including its discovered pages. */
+  job: Job
+}
+
+/**
+ * Job details panel: status and cancel action, start time, depth limit,
+ * page count with progress bar, failure reason, and the discovered-pages
+ * list with expandable per-page links.
+ *
+ * @param props - See {@link JobDetailsProps}.
+ * @returns The results panel element.
+ */
+export function JobDetails({ dashboard, job }: Readonly<JobDetailsProps>) {
   const pages = job.pages ?? []
   return <section className="panel results-panel">
     <div className="results-heading">
@@ -23,13 +39,30 @@ export function JobDetails({ dashboard, job }: Readonly<{ dashboard: DashboardVi
   </section>
 }
 
-function PageList({ pages, expandedPage, links, loadingLinks, onToggle }: Readonly<{
+/** Props for {@link PageList}. */
+type PageListProps = {
+  /** Pages discovered by the job; an empty list renders nothing. */
   pages: Page[]
+  /** Id of the page whose links are expanded, or `null`. */
   expandedPage: string | null
+  /** Links already fetched per page id. */
   links: Record<string, CrawlLink[]>
+  /** True per page id while that page's links are being fetched. */
   loadingLinks: Record<string, boolean>
+  /**
+   * Expands or collapses a page's link list.
+   * @param page - The page whose links are toggled.
+   */
   onToggle: (page: Page) => void
-}>) {
+}
+
+/**
+ * Table-like list of a job's discovered pages, one {@link PageEntry} each.
+ *
+ * @param props - See {@link PageListProps}.
+ * @returns The page list element, or `null` when there are no pages yet.
+ */
+function PageList({ pages, expandedPage, links, loadingLinks, onToggle }: Readonly<PageListProps>) {
   if (pages.length === 0) return null
   return <div className="page-list">
     <div className="page-list-header" aria-hidden="true"><span>PAGE / TITLE</span><span>DEPTH</span><span>LINKS</span><span>DOMAIN RATIO</span><span>STATUS</span></div>
@@ -38,13 +71,32 @@ function PageList({ pages, expandedPage, links, loadingLinks, onToggle }: Readon
   </div>
 }
 
-function PageEntry({ page, expanded, links, loading, onToggle }: Readonly<{
+/** Props for {@link PageEntry}. */
+type PageEntryProps = {
+  /** The discovered page this row describes. */
   page: Page
+  /** True when this page's link list is expanded. */
   expanded: boolean
+  /** Links fetched for this page, or `undefined` if not fetched yet. */
   links: CrawlLink[] | undefined
+  /** True while this page's links are being fetched. */
   loading: boolean
+  /**
+   * Expands or collapses this page's link list.
+   * @param page - This row's page.
+   */
   onToggle: (page: Page) => void
-}>) {
+}
+
+/**
+ * One discovered-page row: title and URL indented by depth, link counts
+ * with an expand toggle, internal-link ratio, and status, plus the
+ * expanded list of internal/external links when open.
+ *
+ * @param props - See {@link PageEntryProps}.
+ * @returns The page entry element.
+ */
+function PageEntry({ page, expanded, links, loading, onToggle }: Readonly<PageEntryProps>) {
   const panelId = `links-${page.id}`
   const pageLinks = links ?? []
   return <div className="page-entry">
