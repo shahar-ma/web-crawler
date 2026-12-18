@@ -8,5 +8,9 @@ namespace UrlCrawler.Domain;
 /// </summary>
 public interface IHostResolver
 {
+    /// <summary>Resolves <paramref name="host"/> to all IP addresses DNS returns for it.</summary>
+    /// <param name="host">The host name to resolve.</param>
+    /// <param name="cancellationToken">Cancels the resolution.</param>
+    /// <returns>The resolved addresses; empty when the host does not resolve.</returns>
     Task<IReadOnlyList<IPAddress>> ResolveAsync(string host, CancellationToken cancellationToken);
 }

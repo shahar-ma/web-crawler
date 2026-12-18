@@ -3,8 +3,22 @@ using System.Net.Sockets;
 
 namespace UrlCrawler.Domain;
 
+/// <summary>
+/// Decides which URLs the crawler may fetch: absolute HTTP/HTTPS URLs whose hosts are
+/// publicly routable. This is the SSRF guard shared by the API (input validation) and
+/// the worker (fetch-time and connect-time checks).
+/// </summary>
 public static class PublicUrlPolicy
 {
+    /// <summary>
+    /// Parses and validates a user-supplied URL without any DNS lookup: it must be an
+    /// absolute HTTP or HTTPS URL, carry no embedded credentials, and not name a loopback
+    /// or otherwise non-public host literal.
+    /// </summary>
+    /// <param name="value">The URL text to validate.</param>
+    /// <param name="uri">The parsed URL when validation succeeds; otherwise <see langword="null"/>.</param>
+    /// <param name="error">A user-readable reason when validation fails; otherwise <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when <paramref name="value"/> is an acceptable crawl target.</returns>
     public static bool TryParse(string? value, out Uri? uri, out string? error)
     {
         uri = null;
@@ -35,6 +49,12 @@ public static class PublicUrlPolicy
     /// yields a readable error; the connection itself is also validated at connect time (see the
     /// worker's SafeSocketConnector) to close the DNS-rebinding window between check and use.
     /// </summary>
+    /// <param name="uri">The URL whose host must be publicly routable.</param>
+    /// <param name="resolver">Resolver used to look up the host name.</param>
+    /// <param name="cancellationToken">Cancels the DNS lookup.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The host is, or resolves to, a non-public address, or does not resolve at all.
+    /// </exception>
     public static async Task EnsurePublicHostAsync(
         Uri uri, IHostResolver resolver, CancellationToken cancellationToken)
     {
@@ -50,6 +70,13 @@ public static class PublicUrlPolicy
             throw new InvalidOperationException("The URL resolves to a non-public address.");
     }
 
+    /// <summary>
+    /// True when both URLs share scheme, host, and port. Decides whether a discovered
+    /// link stays within the crawled origin.
+    /// </summary>
+    /// <param name="root">The crawl's root URL.</param>
+    /// <param name="candidate">The URL being compared with <paramref name="root"/>.</param>
+    /// <returns><see langword="true"/> when the URLs are same-origin.</returns>
     public static bool IsSameOrigin(Uri root, Uri candidate) =>
         string.Equals(root.Scheme, candidate.Scheme, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(root.Host, candidate.Host, StringComparison.OrdinalIgnoreCase) &&
@@ -59,9 +86,18 @@ public static class PublicUrlPolicy
     /// True when both URLs point at the same site, ignoring scheme, port and a leading "www.".
     /// Decides whether a redirect may be followed (http to https, apex to www, ...).
     /// </summary>
+    /// <param name="first">The first URL.</param>
+    /// <param name="second">The URL being compared with <paramref name="first"/>.</param>
+    /// <returns><see langword="true"/> when the URLs are on the same site.</returns>
     public static bool IsSameSite(Uri first, Uri second) =>
         string.Equals(StripWww(first.IdnHost), StripWww(second.IdnHost), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Returns the canonical form of <paramref name="uri"/> used for storage and
+    /// deduplication: fragment removed and the default port for the scheme dropped.
+    /// </summary>
+    /// <param name="uri">The URL to normalize.</param>
+    /// <returns>The normalized absolute URL.</returns>
     public static string Normalize(Uri uri)
     {
         var builder = new UriBuilder(uri) { Fragment = string.Empty };
@@ -71,6 +107,14 @@ public static class PublicUrlPolicy
         return builder.Uri.AbsoluteUri;
     }
 
+    /// <summary>
+    /// True when <paramref name="address"/> is a publicly routable unicast address:
+    /// not loopback, private, link-local, multicast, reserved, or documentation space.
+    /// IPv4-mapped IPv6 addresses are judged by their IPv4 form, and transition
+    /// mechanisms that embed an IPv4 address (6to4, NAT64) by the embedded address.
+    /// </summary>
+    /// <param name="address">The address to classify.</param>
+    /// <returns><see langword="true"/> when the address is public.</returns>
     public static bool IsPublicAddress(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6)
