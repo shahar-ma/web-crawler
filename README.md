@@ -44,7 +44,7 @@ flowchart LR
 - **Persistence:** EF Core 11 and SQL Server, with indexes for history, page deduplication, and link lookups. `CrawlJob.Status` is a concurrency token so the API cannot overwrite a worker transition. The schema is created with `EnsureCreated` until you add a migration — see the backend README.
 - **Observability:** OpenTelemetry traces and metrics (ASP.NET Core, HttpClient, EF Core, plus `urlcrawler.*` meters), W3C trace context carried through the outbox, JSON console logs with a `JobId` scope in Compose.
 - **Frontend:** React + TypeScript dashboard with adaptive polling, job history, progress, expandable links, and a responsive, keyboard-accessible layout.
-- **Operations:** Docker Compose health checks, GitHub Actions (backend tests incl. container-backed integration tests, frontend lint/build, image build + Trivy vulnerability scan, CodeQL) and Dependabot (NuGet, npm, Dockerfiles, Compose images, Actions).
+- **Operations:** Docker Compose health checks, GitHub Actions (backend tests incl. container-backed integration tests, frontend lint/test/build, image build + Trivy vulnerability scan, CodeQL) and Dependabot (NuGet, npm, Dockerfiles, Compose images, Actions).
 - **Code documentation:** every public/internal/protected C# member carries XML documentation, enforced as a build error (CS1591) under `backend/src`; every exported TypeScript declaration under `frontend/src` carries TSDoc, enforced by `npm run lint`.
 
 The public-host check is defense in depth, not a complete network sandbox; production deployments should also enforce outbound network policy at the infrastructure layer.
@@ -66,7 +66,7 @@ npm.cmd run build
 
 The coverage command writes a Cobertura report under `backend/tests/UrlCrawler.Tests/TestResults`; read the numbers from that report rather than from documentation, which would go stale. The build does not enforce a coverage threshold.
 
-The frontend has lint and production-build checks but no unit-test runner yet. For frontend hot reload, start the API and worker in separate terminals, then run `npm.cmd run dev` from `frontend`; Vite proxies `/api`, `/health` and `/swagger` to `http://localhost:5080`.
+The frontend has lint, Vitest unit tests (`npm.cmd test` from `frontend`), and a production-build check. For frontend hot reload, start the API and worker in separate terminals, then run `npm.cmd run dev` from `frontend`; Vite proxies `/api`, `/health` and `/swagger` to `http://localhost:5080`.
 
 ## Repository layout
 

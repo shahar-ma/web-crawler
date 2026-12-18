@@ -25,7 +25,8 @@ The Vite development server proxies `/api`, `/health` and `/swagger` to `http://
 
 ```powershell
 npm.cmd run lint
+npm.cmd test
 npm.cmd run build
 ```
 
-`npm run lint` runs oxlint (including its jsdoc quality rules) plus the TSDoc presence check. There is no unit-test or coverage runner yet. To add one: `npm.cmd install -D vitest jsdom @testing-library/react @testing-library/user-event msw`, then test `src/api/client.ts` (429/validation handling), `src/format.ts`, and the polling hook with fake timers.
+`npm run lint` runs oxlint (including its jsdoc quality rules) plus the TSDoc presence check. Unit tests run on Vitest with jsdom and Testing Library (`npm test`, watch mode via `npm run test:watch`); test files sit next to the code they cover (`*.test.ts(x)`) and cover the API client (problem documents, the empty-body 429, abort handling), formatting helpers, the dashboard polling hook with fake timers, and component smoke tests. There is no coverage runner yet.
