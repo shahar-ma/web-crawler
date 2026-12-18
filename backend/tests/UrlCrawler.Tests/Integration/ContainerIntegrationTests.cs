@@ -26,7 +26,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
     {
         if (!DockerTests.Enabled)
             return;
-        _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build();
+        _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
         await _container.StartAsync();
     }
 
@@ -144,7 +144,7 @@ public sealed class RabbitMqFixture : IAsyncLifetime
     {
         if (!DockerTests.Enabled)
             return;
-        _container = new RabbitMqBuilder("rabbitmq:4.0-management").Build();
+        _container = new RabbitMqBuilder("rabbitmq:4.4.2-management").Build();
         await _container.StartAsync();
     }
 

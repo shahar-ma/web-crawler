@@ -1,6 +1,6 @@
 services:
   sqlserver:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2025-latest
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Developer
@@ -18,7 +18,7 @@ services:
 
   # One-shot job: creates the database and the least-privilege application login.
   sqlserver-init:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2025-latest
     restart: "no"
     depends_on:
       sqlserver:
@@ -33,7 +33,7 @@ services:
       - /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -v APP_PASSWORD="$$CRAWLER_DB_PASSWORD" -i /init.sql
 
   rabbitmq:
-    image: rabbitmq:4.0-management
+    image: rabbitmq:4.4.2-management
     environment:
       RABBITMQ_DEFAULT_USER: crawler
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?required}"
@@ -105,10 +105,9 @@ services:
 
   # Optional trace viewer: docker compose --profile observability up, with OTLP_ENDPOINT=http://jaeger:4317
   jaeger:
-    image: jaegertracing/all-in-one:1.62.0
+    image: jaegertracing/jaeger:2.23.0
     profiles: ["observability"]
-    environment:
-      COLLECTOR_OTLP_ENABLED: "true"
+    # Jaeger v2 accepts OTLP (4317/4318) by default; no collector env needed.
     ports:
       - "16686:16686"
 
