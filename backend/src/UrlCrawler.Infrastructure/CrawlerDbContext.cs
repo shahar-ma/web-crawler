@@ -3,13 +3,34 @@ using UrlCrawler.Domain;
 
 namespace UrlCrawler.Infrastructure;
 
+/// <summary>
+/// EF Core context for crawl jobs, their pages and links, and the transactional outbox.
+/// The provider is chosen by the caller (SQL Server in production; SQLite or InMemory in tests).
+/// </summary>
+/// <param name="options">Context options, including the database provider and connection.</param>
 public sealed class CrawlerDbContext(DbContextOptions<CrawlerDbContext> options) : DbContext(options)
 {
+    /// <summary>Crawl jobs submitted through the API.</summary>
     public DbSet<CrawlJob> Jobs => Set<CrawlJob>();
+
+    /// <summary>Pages fetched (or attempted) by crawl jobs.</summary>
     public DbSet<CrawledPage> Pages => Set<CrawledPage>();
+
+    /// <summary>Links discovered on crawled pages.</summary>
     public DbSet<CrawledLink> Links => Set<CrawledLink>();
+
+    /// <summary>Pending and recently published transactional-outbox messages.</summary>
     public DbSet<OutboxMessage> Outbox => Set<OutboxMessage>();
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Configures keys, string lengths, and indexes for all four entities. Notable rules:
+    /// <see cref="CrawlJob.Status"/> is an optimistic-concurrency token, the
+    /// (<see cref="CrawledPage.JobId"/>, <see cref="CrawledPage.UrlKey"/>) pair is unique so a
+    /// page cannot be stored twice for one job, and pages/links cascade-delete with their parent.
+    /// On SQLite, <see cref="CrawlJob.StartedAt"/> is stored as a <see cref="long"/> because that
+    /// provider cannot order or compare <see cref="DateTimeOffset"/> values natively.
+    /// </remarks>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<CrawlJob>(entity =>
