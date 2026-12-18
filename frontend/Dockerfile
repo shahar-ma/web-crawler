@@ -6,7 +6,7 @@ COPY frontend/ .
 RUN npm run build
 
 # The unprivileged image runs as a non-root user and listens on 8080 (it can write its own pid/cache paths).
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine
 USER root
 RUN apk upgrade --no-cache
 USER 101
