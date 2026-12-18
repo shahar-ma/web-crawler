@@ -30,10 +30,10 @@ Open Jaeger at <http://localhost:16686>. One trace spans the API request, the ou
 
 ```mermaid
 flowchart LR
-  UI[React + Vite / nginx] -->|REST| API[ASP.NET Core 10 API]
+  UI[React + Vite / nginx] -->|REST| API[ASP.NET Core 11 API]
   API -->|job + outbox transaction| SQL[(SQL Server)]
   SQL -->|outbox dispatcher| MQ{{RabbitMQ}}
-  MQ --> Worker[.NET 10 crawl worker]
+  MQ --> Worker[.NET 11 crawl worker]
   MQ -. repeated failures .-> DLQ{{crawl-jobs.dead}}
   Worker -->|pages and links| SQL
 ```
@@ -41,7 +41,7 @@ flowchart LR
 - **API:** minimal REST endpoints for job creation, paginated history, job details, page-link lookup, cancellation, and health (`/health`, `/health/live`, `/health/ready`). Job creation is rate limited per client address.
 - **Messaging:** a SQL-backed transactional outbox publishes durable RabbitMQ events (at-least-once; the worker claims jobs idempotently). Failed deliveries are retried with exponential backoff and parked in a dead-letter queue after repeated failures.
 - **Crawler:** same-site, bounded-depth breadth-first crawl; 25 pages/job, 250 links/page, 2 MB HTML/page; honours `robots.txt` and a per-request delay; follows up to 3 same-site redirects, validating every hop; every connection is checked against the public-address policy at connect time (no DNS-rebinding window).
-- **Persistence:** EF Core 10 and SQL Server, with indexes for history, page deduplication, and link lookups. `CrawlJob.Status` is a concurrency token so the API cannot overwrite a worker transition. The schema is created with `EnsureCreated` until you add a migration — see the backend README.
+- **Persistence:** EF Core 11 and SQL Server, with indexes for history, page deduplication, and link lookups. `CrawlJob.Status` is a concurrency token so the API cannot overwrite a worker transition. The schema is created with `EnsureCreated` until you add a migration — see the backend README.
 - **Observability:** OpenTelemetry traces and metrics (ASP.NET Core, HttpClient, EF Core, plus `urlcrawler.*` meters), W3C trace context carried through the outbox, JSON console logs with a `JobId` scope in Compose.
 - **Frontend:** React + TypeScript dashboard with adaptive polling, job history, progress, expandable links, and a responsive, keyboard-accessible layout.
 - **Operations:** Docker Compose health checks, GitHub Actions (backend tests incl. container-backed integration tests, frontend lint/build, image build + vulnerability scan, CodeQL) and Dependabot.
@@ -50,7 +50,7 @@ The public-host check is defense in depth, not a complete network sandbox; produ
 
 ## Develop, test, and inspect backend coverage (PowerShell)
 
-The backend targets .NET 10. CI installs .NET 10 SDK: the test projects use xUnit v3/Microsoft.Testing.Platform, and the repository-level `global.json` opts `dotnet test` into the .NET 10 MTP runner.
+The backend targets .NET 11. CI installs .NET 11 SDK: the test projects use xUnit v3/Microsoft.Testing.Platform, and the repository-level `global.json` opts `dotnet test` into the .NET 11 MTP runner.
 
 ```powershell
 dotnet build .\backend\UrlCrawler.sln --configuration Release

@@ -1,6 +1,6 @@
 # UrlCrawler.Api
 
-ASP.NET Core 10 minimal API for submitting UrlCrawler crawl jobs, listing jobs, retrieving job/page/link details, and canceling active jobs. URL validation enforces HTTP(S) and public destinations. Job and outbox-event writes share one SQL Server save; a separate hosted dispatcher publishes durable RabbitMQ messages. Route handlers are grouped in `ApiEndpoints` (`MapJobEndpoints`).
+ASP.NET Core 11 minimal API for submitting UrlCrawler crawl jobs, listing jobs, retrieving job/page/link details, and canceling active jobs. URL validation enforces HTTP(S) and public destinations. Job and outbox-event writes share one SQL Server save; a separate hosted dispatcher publishes durable RabbitMQ messages. Route handlers are grouped in `ApiEndpoints` (`MapJobEndpoints`).
 
 - **Cancel** loads the job and saves `Canceled` under an optimistic-concurrency check; if the worker finished first the endpoint returns the winning state instead of overwriting it.
 - **Rate limiting:** `create-job` is partitioned per client IP. Enable `ForwardedHeaders:Enabled` when running behind nginx or another trusted proxy.

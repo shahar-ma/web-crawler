@@ -1,6 +1,6 @@
 # UrlCrawler.Tests
 
-This xUnit v3 project tests UrlCrawler's .NET 10 API, domain, persistence infrastructure, outbox dispatcher, and crawl worker.
+This xUnit v3 project tests UrlCrawler's .NET 11 API, domain, persistence infrastructure, outbox dispatcher, and crawl worker.
 
 | Kind | Examples | Needs |
 |---|---|---|
