@@ -1,6 +1,6 @@
 # URLCrawler backend
 
-URLCrawler is a .NET 10 backend for submitting and tracking bounded website crawls. The REST API validates public HTTP/HTTPS URLs, creates crawl jobs, exposes job/page/link history, and supports cancellation. A worker consumes queued jobs, fetches same-origin pages, extracts titles and links, and stores crawl results.
+URLCrawler is a .NET 11 backend for submitting and tracking bounded website crawls. The REST API validates public HTTP/HTTPS URLs, creates crawl jobs, exposes job/page/link history, and supports cancellation. A worker consumes queued jobs, fetches same-origin pages, extracts titles and links, and stores crawl results.
 
 ## Architecture and infrastructure
 

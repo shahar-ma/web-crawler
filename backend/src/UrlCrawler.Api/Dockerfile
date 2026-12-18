@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 # Central package versions and shared build settings live in backend/, above the projects.
 COPY backend/Directory.Build.props backend/Directory.Packages.props backend/
@@ -9,7 +9,7 @@ RUN dotnet restore backend/src/UrlCrawler.Api/UrlCrawler.Api.csproj
 COPY backend/src/ backend/src/
 RUN dotnet publish backend/src/UrlCrawler.Api/UrlCrawler.Api.csproj -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 RUN apt-get update && \
     apt-get upgrade -y --only-upgrade libc6 libc-bin && \
     rm -rf /var/lib/apt/lists/*

@@ -1,6 +1,6 @@
 # UrlCrawler.Worker
 
-The .NET 10 hosted worker consumes durable `crawl-jobs` events from RabbitMQ, fetches bounded same-site HTML pages, and persists page/link results.
+The .NET 11 hosted worker consumes durable `crawl-jobs` events from RabbitMQ, fetches bounded same-site HTML pages, and persists page/link results.
 
 ## Design
 
