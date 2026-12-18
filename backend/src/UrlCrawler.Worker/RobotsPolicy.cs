@@ -16,8 +16,22 @@ public sealed class RobotsPolicy
 
     private RobotsPolicy(IReadOnlyList<Rule> rules) => _rules = rules;
 
+    /// <summary>Policy with no rules, allowing every path. Used when robots.txt is absent or unreadable.</summary>
     public static RobotsPolicy AllowAll { get; } = new([]);
 
+    /// <summary>
+    /// Parses robots.txt <paramref name="content"/> and keeps the rules that apply to
+    /// <paramref name="productToken"/>.
+    /// </summary>
+    /// <param name="content">The robots.txt body, or <see langword="null"/> when it could not be fetched.</param>
+    /// <param name="productToken">
+    /// Crawler product token (for example <c>UrlCrawler</c>) matched case-insensitively against
+    /// User-agent groups; a group matches when its agent name is contained in the token.
+    /// </param>
+    /// <returns>
+    /// A policy built from the matching specific groups, or from the <c>*</c> groups when no specific
+    /// group matches. Blank content yields <see cref="AllowAll"/>. At most 500 rules per group are kept.
+    /// </returns>
     public static RobotsPolicy Parse(string? content, string productToken)
     {
         if (string.IsNullOrWhiteSpace(content))
@@ -28,6 +42,13 @@ public sealed class RobotsPolicy
         return new RobotsPolicy([.. selected.SelectMany(group => group.Rules)]);
     }
 
+    /// <summary>Decides whether a URL may be fetched under this policy.</summary>
+    /// <param name="pathAndQuery">Absolute path and query of the candidate URL, starting with <c>/</c>.</param>
+    /// <returns>
+    /// <see langword="true"/> when no rule matches or the longest matching rule is an Allow (Allow
+    /// wins ties); <see langword="false"/> when the longest matching rule is a Disallow. A rule whose
+    /// pattern times out while matching is treated as not matching.
+    /// </returns>
     public bool IsAllowed(string pathAndQuery)
     {
         Rule? best = null;

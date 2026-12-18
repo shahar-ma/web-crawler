@@ -13,13 +13,20 @@ namespace UrlCrawler.Infrastructure;
 /// a crash between the broker confirm and the database save republishes the rows, which is safe
 /// because the worker claims jobs idempotently. Run a single dispatcher instance per database.
 /// </summary>
+/// <param name="scopeFactory">Creates a DI scope per batch so each poll uses a fresh <see cref="CrawlerDbContext"/>.</param>
+/// <param name="connectionProvider">Opens the RabbitMQ connection used for publishing.</param>
+/// <param name="timeProvider">Clock for poll/reconnect delays and published-row retention, so tests can control time.</param>
+/// <param name="logger">Logs publish failures and retention purges.</param>
 public sealed class OutboxDispatcher(
     IServiceScopeFactory scopeFactory,
     IRabbitConnectionProvider connectionProvider,
     TimeProvider timeProvider,
     ILogger<OutboxDispatcher> logger) : BackgroundService
 {
+    /// <summary>Durable RabbitMQ queue that crawl-request events are published to and the worker consumes from.</summary>
     public const string QueueName = "crawl-jobs";
+
+    /// <summary>Value stored in <c>OutboxMessage.Type</c> (and sent as the AMQP content type) for crawl-request events.</summary>
     public const string EventType = "crawl.requested.v1";
 
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
@@ -29,6 +36,13 @@ public sealed class OutboxDispatcher(
 
     private DateTimeOffset _lastPurge = DateTimeOffset.MinValue;
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Connects to RabbitMQ, declares the durable queue, then polls the outbox once per second,
+    /// publishing each batch with publisher confirms before marking rows published. Any failure
+    /// other than shutdown is logged and retried after a short reconnect delay, so transient
+    /// broker or database outages do not stop the host.
+    /// </remarks>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)

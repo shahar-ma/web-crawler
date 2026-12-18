@@ -8,12 +8,32 @@ using UrlCrawler.Infrastructure;
 
 namespace UrlCrawler.Worker;
 
+/// <summary>
+/// Hosted RabbitMQ consumer for crawl requests. Declares the durable crawl queue and its dead-letter
+/// queue, consumes with a prefetch of one so a single worker crawls one job at a time, and reconnects
+/// with a fixed delay whenever the connection drops.
+/// </summary>
+/// <param name="connectionProvider">Creates RabbitMQ connections on demand, including after a disconnect.</param>
+/// <param name="scopeFactory">
+/// Creates a dependency injection scope per delivery, so each job gets its own scoped
+/// <see cref="ICrawlProcessor"/> and database context.
+/// </param>
+/// <param name="timeProvider">Clock used for reconnect and redelivery backoff delays.</param>
+/// <param name="logger">Logger for consumer lifecycle, malformed messages, and delivery failures.</param>
+/// <remarks>
+/// A delivery is acknowledged only after processing completes. Malformed payloads are discarded
+/// without requeue; processing failures are requeued after exponential backoff and parked in
+/// <see cref="DeadLetterQueueName"/> after <see cref="MaxDeliveryAttempts"/> failures of the same job
+/// in this process, so a poison message cannot hot-loop. On shutdown the in-flight delivery is
+/// requeued for another worker.
+/// </remarks>
 public sealed class Worker(
     IRabbitConnectionProvider connectionProvider,
     IServiceScopeFactory scopeFactory,
     TimeProvider timeProvider,
     ILogger<Worker> logger) : BackgroundService
 {
+    /// <summary>Durable queue where crawl requests are parked after repeated delivery failures.</summary>
     public const string DeadLetterQueueName = "crawl-jobs.dead";
 
     /// <summary>Failures of the same job (per worker process) before its message is parked in the dead-letter queue.</summary>
@@ -24,6 +44,12 @@ public sealed class Worker(
 
     private readonly ConcurrentDictionary<Guid, int> _failures = new();
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Runs the consume loop until <paramref name="stoppingToken"/> is canceled: connect, declare the
+    /// queues, consume, and wait for the connection to shut down. Any failure other than shutdown is
+    /// logged and retried after a short delay rather than stopping the host.
+    /// </remarks>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)

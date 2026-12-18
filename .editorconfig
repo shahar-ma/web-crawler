@@ -1,0 +1,14 @@
+root = true
+
+# XML documentation is required for the production code under backend/src.
+# CS1591 covers public types and members; the CS157x/CS1587 rules catch
+# malformed or mismatched doc comments. Internal and protected members are
+# documented by convention and review (CS1591 does not cover them).
+# The test project is intentionally excluded: test method names describe
+# the scenario, and shared helpers in TestSupport.cs are documented.
+[backend/src/**/*.cs]
+dotnet_diagnostic.CS1591.severity = error
+dotnet_diagnostic.CS1572.severity = error
+dotnet_diagnostic.CS1573.severity = error
+dotnet_diagnostic.CS1574.severity = error
+dotnet_diagnostic.CS1587.severity = error

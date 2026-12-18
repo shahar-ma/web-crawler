@@ -6,29 +6,86 @@ using UrlCrawler.Domain;
 
 namespace UrlCrawler.Worker;
 
+/// <summary>How a page fetch ended, mapped by the caller onto the persisted page status.</summary>
 public enum FetchOutcome
 {
+    /// <summary>HTML was downloaded within the size limit and is available on the result.</summary>
     Success,
+
+    /// <summary>The request failed: HTTP error status, timeout, network error, or a rejected redirect chain.</summary>
     Failed,
+
+    /// <summary>
+    /// The response was deliberately not crawled, for example because it is not HTML or exceeds the
+    /// size limit. Unlike <see cref="Failed"/>, this is not an error condition.
+    /// </summary>
     Skipped
 }
 
-/// <param name="FinalUrl">The URL the content came from after following redirects.</param>
+/// <summary>The outcome of fetching one URL, including where redirects actually led.</summary>
+/// <param name="Outcome">Whether HTML was obtained, the fetch failed, or the response was skipped.</param>
+/// <param name="FinalUrl">
+/// The URL the content came from after following redirects. On failure before any response, this is
+/// the last URL attempted.
+/// </param>
+/// <param name="Html">Decoded HTML body; only set when <paramref name="Outcome"/> is <see cref="FetchOutcome.Success"/>.</param>
+/// <param name="Error">Short human-readable reason for a failed or skipped fetch; otherwise <see langword="null"/>.</param>
 public sealed record FetchResult(FetchOutcome Outcome, Uri FinalUrl, string? Html = null, string? Error = null);
 
+/// <summary>
+/// Fetches pages and robots.txt for the crawler. Every request, including each redirect hop, is
+/// validated against the public-host policy, and the whole operation is bounded by
+/// <see cref="CrawlerOptions.PageTimeout"/>.
+/// </summary>
 public interface IPageFetcher
 {
+    /// <summary>
+    /// Downloads <paramref name="url"/> as HTML, following up to <see cref="CrawlLimits.MaxRedirects"/>
+    /// same-site redirects.
+    /// </summary>
+    /// <param name="url">The public HTTP/HTTPS URL to fetch.</param>
+    /// <param name="cancellationToken">Cancels the fetch, typically on host shutdown.</param>
+    /// <returns>
+    /// A result describing success (with the decoded HTML), failure, or a deliberate skip (non-HTML
+    /// or oversized response). Timeouts and network errors are reported as
+    /// <see cref="FetchOutcome.Failed"/> rather than thrown.
+    /// </returns>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled by the caller. The internal page-timeout
+    /// budget expiring does not throw; it produces a failed result instead.
+    /// </exception>
     Task<FetchResult> FetchAsync(Uri url, CancellationToken cancellationToken);
 
     /// <summary>Returns the robots.txt body of the origin, or null when absent or unreadable (treated as allow-all).</summary>
+    /// <param name="origin">Origin whose <c>/robots.txt</c> is requested; any path on it is replaced.</param>
+    /// <param name="cancellationToken">Cancels the fetch, typically on host shutdown.</param>
+    /// <returns>
+    /// The decoded robots.txt body, bounded by <see cref="CrawlLimits.MaxRobotsBytes"/>, or
+    /// <see langword="null"/> when it is missing, not a success response, oversized, or unreachable.
+    /// </returns>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled by the caller.
+    /// </exception>
     Task<string?> FetchRobotsTxtAsync(Uri origin, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// HTTP implementation of <see cref="IPageFetcher"/>. Redirects are followed manually so every hop
+/// can be re-validated against the public-host policy and kept on the same site; response bodies are
+/// read with a hard byte limit so a hostile or broken server cannot exhaust memory.
+/// </summary>
+/// <param name="httpClient">
+/// Long-lived client whose handler refuses non-public addresses at connect time and does not follow
+/// redirects itself.
+/// </param>
+/// <param name="resolver">DNS resolver used to validate that each hop resolves to a public address.</param>
+/// <param name="options">Crawler settings supplying the user agent and the per-page time budget.</param>
 public sealed class PageFetcher(
     HttpClient httpClient,
     IHostResolver resolver,
     IOptions<CrawlerOptions> options) : IPageFetcher
 {
+    /// <inheritdoc/>
     public async Task<FetchResult> FetchAsync(Uri url, CancellationToken cancellationToken)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -57,6 +114,7 @@ public sealed class PageFetcher(
         }
     }
 
+    /// <inheritdoc/>
     public async Task<string?> FetchRobotsTxtAsync(Uri origin, CancellationToken cancellationToken)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

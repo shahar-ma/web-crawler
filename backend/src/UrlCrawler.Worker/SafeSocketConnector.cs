@@ -11,6 +11,20 @@ namespace UrlCrawler.Worker;
 /// </summary>
 public static class SafeSocketConnector
 {
+    /// <summary>Creates the connect callback described on <see cref="SafeSocketConnector"/>.</summary>
+    /// <param name="resolver">
+    /// DNS resolver used for host names; IP literals are validated directly without a lookup.
+    /// </param>
+    /// <returns>
+    /// A callback suitable for <see cref="SocketsHttpHandler.ConnectCallback"/> that connects to the
+    /// first validated public address that accepts a connection.
+    /// </returns>
+    /// <remarks>
+    /// The returned callback throws <see cref="InvalidOperationException"/> when the host resolves to
+    /// no addresses or to any non-public address, and <see cref="HttpRequestException"/> when every
+    /// validated address refuses the connection. Caller cancellation propagates as
+    /// <see cref="OperationCanceledException"/>.
+    /// </remarks>
     public static Func<SocketsHttpConnectionContext, CancellationToken, ValueTask<Stream>> Create(IHostResolver resolver) =>
         async (context, cancellationToken) =>
         {

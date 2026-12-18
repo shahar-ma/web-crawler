@@ -9,6 +9,24 @@ using UrlCrawler.Infrastructure.Telemetry;
 
 namespace UrlCrawler.Worker;
 
+/// <summary>
+/// Executes one claimed crawl job end to end: claims the job, crawls pending same-origin pages
+/// breadth-first within the configured depth and page limits, persists each page as it is processed,
+/// and then marks the job completed or failed.
+/// </summary>
+/// <param name="db">Database context used to claim the job and persist pages, links, and status changes.</param>
+/// <param name="fetcher">Fetches page HTML and robots.txt under the public-host and size/time limits.</param>
+/// <param name="parser">Extracts the title and links from fetched HTML.</param>
+/// <param name="options">Crawler settings such as request delay and whether robots.txt is respected.</param>
+/// <param name="timeProvider">Clock used for claim timestamps, delays, and job duration telemetry.</param>
+/// <param name="logger">Logger scoped with the job id while a job is being processed.</param>
+/// <remarks>
+/// Processing is idempotent across redeliveries: a queued job is claimed atomically, a running job is
+/// only reclaimed when it looks abandoned (old start and no recently saved page, since saving a page
+/// acts as the heartbeat), and a resumed run rebuilds its frontier from already-saved pages instead of
+/// refetching them. Cancellation is observed between pages; a job canceled in the database stops the
+/// crawl without being overwritten.
+/// </remarks>
 public sealed class CrawlProcessor(
     CrawlerDbContext db,
     IPageFetcher fetcher,
@@ -19,6 +37,22 @@ public sealed class CrawlProcessor(
 {
     private static readonly TimeSpan StaleJobAge = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// Processes the crawl request if this worker wins the claim on the job; returns without doing
+    /// anything when the job does not exist or another worker is actively crawling it.
+    /// </summary>
+    /// <param name="message">The crawl request, carrying the job id and the optional W3C trace parent to continue.</param>
+    /// <param name="cancellationToken">Cancels the crawl, typically on host shutdown.</param>
+    /// <returns>A task that completes when the job is finished, failed, canceled, or not claimed.</returns>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was canceled. The claimed job is first reset to
+    /// <see cref="CrawlJobStatus.Queued"/> so a later delivery can resume it.
+    /// </exception>
+    /// <remarks>
+    /// Other failures do not propagate: the job is marked <see cref="CrawlJobStatus.Failed"/> with a
+    /// truncated failure reason. A root page that cannot be crawled also fails the job, even though
+    /// the failed root page itself is persisted.
+    /// </remarks>
     public async Task ProcessAsync(CrawlRequested message, CancellationToken cancellationToken)
     {
         using var activity = StartActivity(message);
@@ -282,8 +316,13 @@ public sealed class CrawlProcessor(
     /// <summary>Mutable per-run state: the effective crawl root, robots rules and any root failure.</summary>
     private sealed class CrawlContext(Uri root)
     {
+        /// <summary>Effective crawl root; replaced by the final origin when the root page redirects.</summary>
         public Uri Root { get; set; } = root;
+
+        /// <summary>Robots rules for the root origin; allow-all until robots.txt has been fetched and parsed.</summary>
         public RobotsPolicy Robots { get; set; } = RobotsPolicy.AllowAll;
+
+        /// <summary>Why the root page failed, when it did; turns an otherwise finished crawl into a failed job.</summary>
         public string? RootError { get; set; }
     }
 }
