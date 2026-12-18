@@ -69,6 +69,6 @@ jobs:
         run: |
           for image in api worker frontend; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$PWD/.trivyignore:/.trivyignore" aquasec/trivy:0.58.0 image \
+              -v "$PWD/.trivyignore:/.trivyignore" aquasec/trivy:0.77.0 image \
               --ignorefile /.trivyignore --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "urlcrawler-$image"
           done
