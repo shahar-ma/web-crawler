@@ -44,13 +44,14 @@ flowchart LR
 - **Persistence:** EF Core 11 and SQL Server, with indexes for history, page deduplication, and link lookups. `CrawlJob.Status` is a concurrency token so the API cannot overwrite a worker transition. The schema is created with `EnsureCreated` until you add a migration — see the backend README.
 - **Observability:** OpenTelemetry traces and metrics (ASP.NET Core, HttpClient, EF Core, plus `urlcrawler.*` meters), W3C trace context carried through the outbox, JSON console logs with a `JobId` scope in Compose.
 - **Frontend:** React + TypeScript dashboard with adaptive polling, job history, progress, expandable links, and a responsive, keyboard-accessible layout.
-- **Operations:** Docker Compose health checks, GitHub Actions (backend tests incl. container-backed integration tests, frontend lint/build, image build + vulnerability scan, CodeQL) and Dependabot.
+- **Operations:** Docker Compose health checks, GitHub Actions (backend tests incl. container-backed integration tests, frontend lint/build, image build + Trivy vulnerability scan, CodeQL) and Dependabot (NuGet, npm, Dockerfiles, Compose images, Actions).
+- **Code documentation:** every public/internal/protected C# member carries XML documentation, enforced as a build error (CS1591) under `backend/src`; every exported TypeScript declaration under `frontend/src` carries TSDoc, enforced by `npm run lint`.
 
 The public-host check is defense in depth, not a complete network sandbox; production deployments should also enforce outbound network policy at the infrastructure layer.
 
 ## Develop, test, and inspect backend coverage (PowerShell)
 
-The backend targets .NET 11. CI installs .NET 11 SDK: the test projects use xUnit v3/Microsoft.Testing.Platform, and the repository-level `global.json` opts `dotnet test` into the .NET 11 MTP runner.
+The backend targets .NET 11. CI installs the .NET 11 SDK: the test projects use xUnit v3/Microsoft.Testing.Platform, and the repository-level `global.json` pins the SDK band (11.0.100, rolling forward to the latest feature band) and opts `dotnet test` into the Microsoft.Testing.Platform runner. Shared build settings and the target framework live in `backend/Directory.Build.props`; NuGet versions are centralized in `backend/Directory.Packages.props` (Central Package Management), so project files reference packages without versions.
 
 ```powershell
 dotnet build .\backend\UrlCrawler.sln --configuration Release
@@ -74,4 +75,4 @@ The frontend has lint and production-build checks but no unit-test runner yet. F
 - `backend/tests/` — xUnit tests (unit, API integration, architecture rules, container-backed integration).
 - `frontend/` — React + TypeScript application and nginx container configuration.
 - `docker/` — container bootstrap scripts.
-- `docker-compose.yml` — local SQL Server, RabbitMQ, API, worker, and frontend stack.
+- `docker-compose.yml` — the single Compose file for the local stack: SQL Server 2025, RabbitMQ 4.4, API, worker, frontend, and the optional Jaeger v2 trace viewer (observability profile).
