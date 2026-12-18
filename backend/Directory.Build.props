@@ -14,4 +14,10 @@
     <GenerateDocumentationFile Condition="'$(MSBuildProjectName)' != 'UrlCrawler.Tests'">true</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <!-- Warnings fail Release and CI builds; local Debug builds stay lenient.
+       GitHub Actions sets CI=true automatically. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' or '$(CI)' == 'true'">
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
 </Project>
