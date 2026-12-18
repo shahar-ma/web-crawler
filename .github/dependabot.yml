@@ -9,6 +9,10 @@ updates:
         patterns: ["OpenTelemetry*"]
       efcore:
         patterns: ["Microsoft.EntityFrameworkCore*"]
+      testcontainers:
+        patterns: ["Testcontainers*"]
+      xunit:
+        patterns: ["xunit*"]
   - package-ecosystem: npm
     directory: /frontend
     schedule:
@@ -26,6 +30,12 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # Compose service images (SQL Server, RabbitMQ, Jaeger) are not covered by
+  # the docker ecosystem, which only reads Dockerfiles.
+  - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
