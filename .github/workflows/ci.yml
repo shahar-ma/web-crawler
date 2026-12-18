@@ -18,9 +18,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Docs and CI match the target framework
         run: |
-          versions=$(grep -ho '<TargetFramework>net[0-9]*' backend/src/*/*.csproj backend/tests/*/*.csproj | grep -o '[0-9]*$' | sort -u)
-          [ -n "$versions" ] || { echo "No TargetFramework found"; exit 1; }
-          [ "$(echo "$versions" | wc -l)" -eq 1 ] || { echo "Projects target different .NET versions: $versions"; exit 1; }
+          versions=$(grep -ho '<TargetFramework>net[0-9]*' backend/Directory.Build.props | grep -o '[0-9]*$' | sort -u)
+          [ -n "$versions" ] || { echo "No TargetFramework found in backend/Directory.Build.props"; exit 1; }
+          [ "$(echo "$versions" | wc -l)" -eq 1 ] || { echo "Multiple target frameworks in Directory.Build.props: $versions"; exit 1; }
+          if grep -q '<TargetFramework>' backend/src/*/*.csproj backend/tests/*/*.csproj; then echo "TargetFramework must live only in backend/Directory.Build.props"; exit 1; fi
           grep -q "\.NET $versions" README.md || { echo "README.md does not mention .NET $versions"; exit 1; }
           grep -q "dotnet-version: $versions\.0\.x" .github/workflows/ci.yml || { echo "ci.yml does not install .NET $versions"; exit 1; }
       - uses: actions/setup-dotnet@v6
