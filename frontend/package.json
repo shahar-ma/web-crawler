@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint",
-    "preview": "vite preview"
+    "lint": "oxlint && node scripts/check-tsdoc.mjs",
+    "preview": "vite preview",
+    "check:docs": "node scripts/check-tsdoc.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",
