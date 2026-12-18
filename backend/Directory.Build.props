@@ -1,0 +1,17 @@
+<Project>
+
+  <!-- Shared build settings for every backend project. The target framework
+       lives here so a framework upgrade is a one-line change; CI reads it
+       from this file to check the README and SDK version stay in sync. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- XML docs are generated (and CS1591 enforced via .editorconfig) for
+         production code only; test method names describe their scenarios. -->
+    <GenerateDocumentationFile Condition="'$(MSBuildProjectName)' != 'UrlCrawler.Tests'">true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+</Project>
