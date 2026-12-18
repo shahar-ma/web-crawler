@@ -26,7 +26,7 @@ jobs:
           grep -q "dotnet-version: $versions\.0\.x" .github/workflows/ci.yml || { echo "ci.yml does not install .NET $versions"; exit 1; }
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - name: Restore
         run: dotnet restore backend/UrlCrawler.sln
 
